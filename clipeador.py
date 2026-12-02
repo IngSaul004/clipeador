@@ -4,7 +4,7 @@ Clipeador (version de terminal) - by QuttaDev
 
     python clipeador.py "https://www.youtube.com/watch?v=XXXX"
     python clipeador.py "https://kick.com/canal/videos/UUID" --clips 8 --duracion 40
-    python clipeador.py "grabacion_obs.mp4" --horizontal
+    python clipeador.py "grabacion_obs.mp4" --formato horizontal
 
 Para la version con ventanas usa:  python app.py
 """
@@ -24,13 +24,14 @@ def main():
     p.add_argument("--duracion", type=int, default=45, help="Segundos por clip")
     p.add_argument("--modelo", default="small", choices=MODELOS_WHISPER)
     p.add_argument("--idioma", default="es")
-    p.add_argument("--horizontal", action="store_true", help="No convertir a 9:16")
+    p.add_argument("--formato", default="camara", choices=["camara", "completo", "horizontal"],
+                   help="camara = webcam arriba + juego (si detecta webcam)")
     p.add_argument("--sin-subtitulos", action="store_true")
     p.add_argument("--salida", default=str(carpeta_salida_default()))
     a = p.parse_args()
 
     opciones = Opciones(fuente=a.fuente, clips=a.clips, duracion=a.duracion,
-                        modelo=a.modelo, idioma=a.idioma, vertical=not a.horizontal,
+                        modelo=a.modelo, idioma=a.idioma, formato=a.formato,
                         subtitulos=not a.sin_subtitulos, carpeta_salida=Path(a.salida))
     try:
         carpeta = Motor(opciones).ejecutar()

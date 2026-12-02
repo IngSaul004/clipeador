@@ -9,7 +9,7 @@ binarios = []
 ocultos = []
 
 # Librerias que cargan archivos "escondidos" (modelos VAD, DLLs) que PyInstaller no ve solo
-for paquete in ("faster_whisper", "ctranslate2", "onnxruntime", "av", "yt_dlp"):
+for paquete in ("faster_whisper", "ctranslate2", "onnxruntime", "av", "yt_dlp", "cv2"):
     d, b, h = collect_all(paquete, filter_submodules=lambda m: not m.startswith(
         ("onnxruntime.quantization", "onnxruntime.transformers", "onnxruntime.tools")))
     datos += d

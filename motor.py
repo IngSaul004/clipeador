@@ -23,9 +23,11 @@ from pathlib import Path
 
 import numpy as np
 
+import render
+
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -120,8 +122,9 @@ class Opciones:
     duracion: int = 45
     modelo: str = "small"
     idioma: str = "es"
-    vertical: bool = True
+    formato: str = "camara"      # "camara" | "completo" | "horizontal" (ver render.FORMATOS)
     subtitulos: bool = True
+    estilo: dict = field(default_factory=dict)
     carpeta_salida: Path = field(default_factory=carpeta_salida_default)
 
 
@@ -170,13 +173,10 @@ class Motor:
 
     def _ffmpeg(self, args, cwd=None):
         self._revisar()
-        # -nostdin + stdin=DEVNULL: ffmpeg NO debe esperar teclas (si no, en apps con
-        # ventana puede quedarse congelado esperando una entrada que nunca llega)
-        r = subprocess.run([self.ffmpeg, "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
-                            *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", **_sin_ventana())
-        if r.returncode != 0:
-            raise ErrorClipeador("ffmpeg fallo:\n" + r.stderr[-1500:])
+        try:
+            render.ejecutar_ffmpeg(args, cwd=cwd)
+        except render.ErrorRender as e:
+            raise ErrorClipeador(str(e))
 
     # -- PASO 1: descargar ----------------------------------------------------
     def descargar(self, trabajo: Path):
@@ -285,11 +285,16 @@ class Motor:
         m = WhisperModel(self.o.modelo, device=dispositivo,
                          compute_type="float16" if dispositivo == "cuda" else "int8",
                          download_root=str(carpeta_datos() / "modelos"))
-        segmentos, _ = m.transcribe(str(wav), language=self.o.idioma, vad_filter=True)
+        segmentos, _ = m.transcribe(str(wav), language=self.o.idioma, vad_filter=True,
+                                    word_timestamps=True)  # tiempos por palabra = subtitulos exactos
         resultado, inicio_t = [], time.time()
         for s in segmentos:
             self._revisar()
-            resultado.append({"inicio": s.start, "fin": s.end, "texto": s.text.strip()})
+            resultado.append({
+                "inicio": s.start, "fin": s.end, "texto": s.text.strip(),
+                "palabras": [[round(w.start, 2), round(w.end, 2), w.word.strip()]
+                             for w in (s.words or [])],
+            })
             avance = min(s.end / duracion, 1.0)
             transcurrido = time.time() - inicio_t
             resta = transcurrido / avance - transcurrido if avance > 0.02 else 0
@@ -367,59 +372,12 @@ class Motor:
                 fin = s["fin"]
         return max(0, inicio - 0.3), fin + 0.3
 
-    # -- PASO 6: cortar -----------------------------------------------------
-    @staticmethod
-    def _tiempo_srt(t):
-        h, rem = divmod(max(t, 0), 3600)
-        m, s = divmod(rem, 60)
-        return f"{int(h):02}:{int(m):02}:{int(s):02},{int((s % 1) * 1000):03}"
-
-    def _escribir_srt(self, transcripcion, inicio, fin, ruta):
-        n = 0
-        with open(ruta, "w", encoding="utf-8") as f:
-            for s in transcripcion:
-                if s["fin"] <= inicio or s["inicio"] >= fin:
-                    continue
-                n += 1
-                a = max(s["inicio"], inicio) - inicio
-                b = min(s["fin"], fin) - inicio
-                f.write(f"{n}\n{self._tiempo_srt(a)} --> {self._tiempo_srt(b)}\n{s['texto']}\n\n")
-        return n > 0
-
-    def _cortar(self, video, inicio, fin, salida: Path, srt: Path | None):
-        filtros = []
-        if self.o.vertical:
-            filtros.append(
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-                "crop=1080:1920,boxblur=20:5[fondo];"
-                "[0:v]scale=1080:-2[frente];"
-                "[fondo][frente]overlay=(W-w)/2:(H-h)/2")
-        if srt:
-            estilo = ("Fontsize=13,Bold=1,Outline=2,Alignment=2,MarginV=60"
-                      if self.o.vertical else "Fontsize=20,Bold=1,Outline=2")
-            filtros.append(f"subtitles={srt.name}:force_style='{estilo}'")
-        args = ["-ss", f"{inicio:.2f}", "-i", str(video), "-t", f"{fin - inicio:.2f}"]
-        if filtros:
-            args += ["-filter_complex", ",".join(filtros)]
-        args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", salida.name]
-        self._ffmpeg(args, cwd=salida.parent)
-
-    def _miniatura(self, clip: Path):
-        try:
-            self._ffmpeg(["-ss", "2", "-i", clip.name, "-frames:v", "1",
-                          "-vf", "scale=270:-2", clip.with_suffix(".jpg").name],
-                         cwd=clip.parent)
-        except ErrorClipeador:
-            pass
-
     # -- TODO JUNTO ---------------------------------------------------------
     def ejecutar(self) -> Path:
         base = Path(self.o.carpeta_salida)
-        temp = base / "_descargas"
         # cada fuente tiene su propia carpeta de trabajo (asi se reutiliza la descarga)
         clave = re.sub(r"\W+", "_", self.o.fuente.strip())[-60:]
-        trabajo = temp / clave
+        trabajo = base / "_descargas" / clave
         trabajo.mkdir(parents=True, exist_ok=True)
 
         video, chat, titulo = self.descargar(trabajo)
@@ -434,40 +392,61 @@ class Motor:
         if not momentos:
             raise ErrorClipeador("No se encontraron momentos destacados en este video.")
 
+        # --- diseno: buscar la webcam si se pidio ---
+        dims = render.dimensiones(video)
+        diseno = {"modo": self.o.formato, "camara": None}
+        if self.o.formato == "camara":
+            self.avisar(77, "Buscando tu webcam en el video...")
+            diseno["camara"] = render.detectar_camara(video, len(volumen))
+            if diseno["camara"]:
+                self.avisar(77, f"Webcam encontrada en {diseno['camara']} (x, y, ancho, alto).")
+            else:
+                self.avisar(77, "No se encontro webcam: se usa juego completo. "
+                                "Puedes marcarla a mano en 'Editar clip'.")
+        estilo = {**render.ESTILO_DEFAULT, **(self.o.estilo or {})}
+
         proyecto = base / f"{time.strftime('%Y-%m-%d_%H%M')} - {_nombre_seguro(titulo)}"
         proyecto.mkdir(parents=True, exist_ok=True)
 
-        reporte = []
+        clips = []
         for i, (ini, fin) in enumerate(momentos, 1):
+            self._revisar()
             self.avisar(78 + 22 * (i - 1) / len(momentos), f"Creando clip {i} de {len(momentos)}...")
             ini, fin = self.ajustar_a_frases(ini, fin, transcripcion)
             archivo = proyecto / f"clip_{i:02}_{int(ini // 60):02}m{int(ini % 60):02}s.mp4"
-            srt = None
-            if self.o.subtitulos:
-                srt = proyecto / f"clip_{i:02}.srt"
-                if not self._escribir_srt(transcripcion, ini, fin, srt):
-                    srt = None
-            self._cortar(video, ini, fin, archivo, srt)
-            self._miniatura(archivo)
-            if srt:
-                srt.unlink(missing_ok=True)
-            texto = " ".join(s["texto"] for s in transcripcion
-                             if s["fin"] > ini and s["inicio"] < fin)
-            reporte.append({
+            subs = (render.dividir_subtitulos(transcripcion, ini, fin, estilo["palabras"])
+                    if self.o.subtitulos else [])
+            try:
+                render.renderizar_clip(video, ini, fin, archivo, diseno, subs, estilo, dims)
+            except render.ErrorRender as e:
+                raise ErrorClipeador(str(e))
+            clips.append({
                 "archivo": archivo.name,
-                "inicio_s": round(ini, 1),
+                "inicio_s": round(ini, 2),
+                "fin_s": round(fin, 2),
                 "inicio": f"{int(ini // 3600)}:{int(ini % 3600 // 60):02}:{int(ini % 60):02}",
                 "duracion_s": round(fin - ini, 1),
                 "puntaje": round(float(puntaje[int(ini):int(fin)].sum()), 1),
-                "lo_que_dices": texto[:400],
+                "lo_que_dices": " ".join(s["texto"] for s in transcripcion
+                                         if s["fin"] > ini and s["inicio"] < fin)[:400],
+                "subtitulos": subs,
             })
 
-        (proyecto / "reporte.json").write_text(json.dumps({
-            "titulo": titulo, "fuente": self.o.fuente,
-            "creado": time.strftime("%Y-%m-%d %H:%M"), "clips": reporte,
-        }, ensure_ascii=False, indent=2), encoding="utf-8")
-        self.avisar(100, f"Listo: {len(reporte)} clips creados.")
+        guardar_proyecto(proyecto, {
+            "version": 2, "titulo": titulo, "fuente": self.o.fuente,
+            "creado": time.strftime("%Y-%m-%d %H:%M"),
+            "video": str(Path(video).resolve()),
+            "transcripcion": str(next(trabajo.glob(f"transcripcion_{self.o.modelo}.json"), "")),
+            "ancho": dims[0], "alto": dims[1],
+            "diseno": diseno, "estilo": estilo, "clips": clips,
+        })
+        self.avisar(100, f"Listo: {len(clips)} clips creados.")
         return proyecto
+
+
+def guardar_proyecto(carpeta: Path, datos: dict):
+    (carpeta / "reporte.json").write_text(json.dumps(datos, ensure_ascii=False, indent=2),
+                                          encoding="utf-8")
 
 
 def leer_proyecto(carpeta: Path) -> dict:

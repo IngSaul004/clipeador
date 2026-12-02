@@ -83,11 +83,37 @@ jobs:
           name: Clipeador-Instalador
           path: salida/*.exe
 
-      - name: Publicar Release
+      # --- Release automatico: si la version de motor.py todavia no tiene Release, se crea ---
+      - name: Revisar si esta version ya tiene Release
+        id: existe
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v${{ steps.v.outputs.version }}" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { "existe=true" >> $env:GITHUB_OUTPUT } else { "existe=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+
+      - name: Publicar Release automatico (version nueva)
+        if: steps.existe.outputs.existe == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Clipeador v${{ steps.v.outputs.version }}
+          body_path: NOVEDADES.md
+          files: |
+            Clipeador-QuttaDev-Portable-*.zip
+            salida/*.exe
+
+      # --- Release manual: si tu creas el Release o el tag desde GitHub ---
+      - name: Adjuntar archivos al Release manual
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: Clipeador v${{ steps.v.outputs.version }}
+          body_path: NOVEDADES.md
           files: |
             Clipeador-QuttaDev-Portable-*.zip
             salida/*.exe

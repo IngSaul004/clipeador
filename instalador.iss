@@ -24,6 +24,9 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
+; cierra la app abierta antes de reemplazar archivos (actualizaciones)
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -41,3 +44,5 @@ Name: "{autodesktop}\Clipeador"; Filename: "{app}\Clipeador.exe"; Tasks: escrito
 
 [Run]
 Filename: "{app}\Clipeador.exe"; Description: "Abrir Clipeador"; Flags: nowait postinstall skipifsilent
+; en una actualizacion automatica (modo silencioso) la app se vuelve a abrir sola
+Filename: "{app}\Clipeador.exe"; Flags: nowait; Check: WizardSilent

@@ -12,8 +12,11 @@ Pega el link de tu directo de **YouTube, Twitch o Kick** (o abre tu grabación d
 1. Descarga el video (y el chat, si es de YouTube).
 2. Transcribe lo que dices con **Whisper** (IA de voz a texto, corre en tu PC, gratis).
 3. Le pone un puntaje a cada segundo según **tus palabras, tu volumen y el chat**.
-4. Corta los mejores momentos en **vertical 9:16 con subtítulos**, listos para Shorts y TikTok.
-5. Te los muestra en una galería con reproductor para revisarlos, guardarlos o borrarlos.
+4. Detecta tu **webcam** y arma el clip vertical con la cámara arriba y el juego abajo.
+5. Corta los mejores momentos en **9:16 con subtítulos palabra por palabra**, listos para Shorts y TikTok.
+6. Te los muestra en una galería con reproductor, y un **editor** para cambiar subtítulos,
+   fuente, colores y el recuadro de la cámara.
+7. Se **actualiza sola**: al abrir te avisa si hay una versión nueva.
 
 ## Descargar
 
@@ -29,9 +32,12 @@ Ve a **[Releases](../../releases)** y elige una opción:
 ## Cómo funciona por dentro
 
 ```
-motor.py       → toda la lógica (descargar, transcribir, puntuar, cortar). No sabe de ventanas.
-app.py         → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
-clipeador.py   → la misma lógica, pero desde la terminal.
+motor.py        → QUÉ cortar: descargar, transcribir, puntuar, elegir momentos. No sabe de ventanas.
+render.py       → CÓMO se ve: detectar webcam, diseño vertical, subtítulos .ass, fuentes, ffmpeg.
+app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
+editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
+actualizador.py → revisa GitHub Releases, descarga e instala versiones nuevas.
+clipeador.py    → la misma lógica, pero desde la terminal.
 ```
 
 Separar la **lógica** de la **interfaz** permite usar el mismo motor desde la app, la terminal
@@ -60,15 +66,18 @@ python app.py                  # la app
 python clipeador.py "LINK"     # la terminal
 ```
 
-### Crear el .exe
+### Publicar una versión nueva (las apps se actualizan solas)
 
-No necesitas hacerlo a mano: **GitHub Actions** lo construye en Windows en cada push a `main`
-(se descarga desde la pestaña *Actions*). Para publicar una versión:
+1. Cambia `APP_VERSION` en `motor.py` (por ejemplo `1.1.0` → `1.2.0`).
+2. Escribe las novedades en `NOVEDADES.md` (es lo que ven los usuarios en el aviso).
+3. Haz push a `main`.
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0         # crea el Release con el instalador y el portable
-```
+GitHub Actions compila en Windows, corre la autoprueba y, como `v1.2.0` todavía no tiene Release,
+**lo publica solo** con el instalador y el portable. Las apps instaladas lo ven al abrirse y
+ofrecen actualizar.
+
+> Si haces push sin cambiar la versión, solo se compila (artefactos en *Actions*) y no se publica nada.
+> Así puedes subir cambios en progreso sin molestar a los usuarios.
 
 Para compilar localmente: `pip install pyinstaller` y luego `pyinstaller clipeador.spec`.
 

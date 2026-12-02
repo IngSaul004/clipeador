@@ -8,6 +8,7 @@ hilo aparte. Si lo hiciera en el hilo principal, la ventana se congelaria
 ("No responde") mientras Whisper transcribe.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -15,16 +16,19 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QIcon, QPixmap
+from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QIcon, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter,
+                               QListWidgetItem, QMainWindow, QTextBrowser, QDialog, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QProgressDialog, QPushButton, QSlider, QSpinBox, QSplitter,
                                QVBoxLayout, QWidget)
 
+import actualizador
+import editor
 import motor
+import render
 from motor import (APP_AUTOR, APP_NOMBRE, APP_VERSION, MODELOS_WHISPER, Cancelado,
                    ErrorClipeador, Motor, Opciones)
 
@@ -49,7 +53,17 @@ VIOLETA = "#8B5CF6"
 CIAN = "#22D3EE"
 ESTILO = f"""
 * {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 13px; color: #E5E7EB; }}
-QMainWindow, QWidget#raiz {{ background: #0F1117; }}
+QMainWindow, QWidget#raiz, QDialog {{ background: #0F1117; }}
+QTabWidget::pane {{ background: #171A23; border: 1px solid #262A36; border-radius: 10px; top: -1px; }}
+QTabWidget > QWidget > QWidget {{ background: #171A23; }}
+QTabBar::tab {{ background: #0F1117; color: #9CA3AF; padding: 9px 18px; margin-right: 4px;
+    border: 1px solid #262A36; border-bottom: none; border-top-left-radius: 8px;
+    border-top-right-radius: 8px; }}
+QTabBar::tab:selected {{ background: #171A23; color: white; border-color: {VIOLETA}; }}
+QTableWidget {{ background: #0F1117; alternate-background-color: #141720; gridline-color: #262A36;
+    border: 1px solid #2D3240; border-radius: 8px; selection-background-color: #2A2250; }}
+QHeaderView::section {{ background: #171A23; color: #9CA3AF; border: none; padding: 6px; }}
+QProgressDialog QLabel, QMessageBox QLabel {{ color: #E5E7EB; }}
 QFrame#panel {{ background: #171A23; border: 1px solid #262A36; border-radius: 12px; }}
 QLabel#titulo {{ font-size: 22px; font-weight: 700; color: white; }}
 QLabel#marca {{ color: {CIAN}; font-weight: 600; }}
@@ -119,6 +133,24 @@ class Trabajador(QObject):
             self.motor.cancelar()
 
 
+class TareaFondo(QObject):
+    """Corre cualquier funcion en otro hilo (para re-renderizar sin congelar la ventana)."""
+    progreso = Signal(int, int, str)
+    terminado = Signal()
+    fallo = Signal(str)
+
+    def __init__(self, funcion):
+        super().__init__()
+        self.funcion = funcion
+
+    def correr(self):
+        try:
+            self.funcion(self.progreso.emit)
+            self.terminado.emit()
+        except Exception as e:
+            self.fallo.emit(str(e))
+
+
 def panel() -> QFrame:
     f = QFrame()
     f.setObjectName("panel")
@@ -130,6 +162,97 @@ def etiqueta(texto, nombre=None):
     if nombre:
         l.setObjectName(nombre)
     return l
+
+
+# ---------------------------------------------------------------------------
+# Aviso de actualizacion
+# ---------------------------------------------------------------------------
+class DialogoActualizacion(QDialog):
+    def __init__(self, act: "actualizador.Actualizador", info: dict, parent):
+        super().__init__(parent)
+        self.act, self.info, self.ventana = act, info, parent
+        self.setWindowTitle("Actualización disponible")
+        self.resize(560, 460)
+        v = QVBoxLayout(self)
+        v.setSpacing(12)
+        v.addWidget(etiqueta(f"🎉 Nueva versión {info['version']} disponible", "titulo"))
+        v.addWidget(etiqueta(f"Tienes la versión {APP_VERSION}. Novedades:", "tenue"))
+        notas = QTextBrowser()
+        notas.setOpenExternalLinks(True)
+        notas.setMarkdown(info["notas"] or "_Sin notas._")
+        notas.setStyleSheet("background:#171A23; border:1px solid #262A36; border-radius:8px; padding:8px;")
+        v.addWidget(notas, 1)
+        self.barra = QProgressBar()
+        self.barra.setRange(0, 1000)
+        self.barra.hide()
+        v.addWidget(self.barra)
+        self.lbl = etiqueta("", "tenue")
+        v.addWidget(self.lbl)
+
+        fila = QHBoxLayout()
+        self.btn_omitir = QPushButton("Omitir esta versión")
+        self.btn_omitir.clicked.connect(self._omitir)
+        fila.addWidget(self.btn_omitir)
+        fila.addStretch()
+        self.btn_luego = QPushButton("Más tarde")
+        self.btn_luego.clicked.connect(self._cerrar)
+        fila.addWidget(self.btn_luego)
+        self.btn_ok = QPushButton("⬇ Actualizar ahora")
+        self.btn_ok.setObjectName("principal")
+        self.btn_ok.clicked.connect(self._actualizar)
+        fila.addWidget(self.btn_ok)
+        v.addLayout(fila)
+
+        act.progreso.connect(self._progreso)
+        act.error.connect(self._error)
+        act.listo_para_instalar.connect(self._instalar)
+
+    def _omitir(self):
+        self.ventana.ajustes.setValue("omitir_version", self.info["version"])
+        self.reject()
+
+    def _cerrar(self):
+        self.act.cancelar()
+        self.reject()
+
+    def _actualizar(self):
+        if actualizador.modo_instalacion() == "codigo":
+            QDesktopServices.openUrl(QUrl(actualizador.URL_RELEASES))
+            self.lbl.setText("Estás usando el código fuente: actualiza con  git pull")
+            return
+        if self.ventana.hilo:
+            QMessageBox.information(self, APP_NOMBRE, "Espera a que terminen de generarse los "
+                                                      "clips antes de actualizar.")
+            return
+        self.btn_ok.setEnabled(False)
+        self.btn_omitir.setEnabled(False)
+        self.btn_luego.setText("Cancelar")
+        self.barra.show()
+        self.lbl.setText("Descargando...")
+        self.act.descargar()
+
+    def _progreso(self, recibido, total):
+        if total > 0:
+            self.barra.setValue(int(recibido * 1000 / total))
+            self.lbl.setText(f"Descargando... {recibido / 1048576:.0f} de {total / 1048576:.0f} MB")
+
+    def _error(self, msg):
+        self.barra.hide()
+        self.lbl.setText("")
+        self.btn_ok.setEnabled(True)
+        self.btn_omitir.setEnabled(True)
+        self.btn_luego.setText("Más tarde")
+        QMessageBox.warning(self, APP_NOMBRE, msg)
+
+    def _instalar(self):
+        self.lbl.setText("Instalando... la app se cerrará y volverá a abrir sola.")
+        QApplication.processEvents()
+        try:
+            self.act.instalar()
+        except Exception as e:
+            self._error(f"No se pudo iniciar la actualización: {e}")
+            return
+        self.ventana.cerrar_para_actualizar()
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +289,35 @@ class Ventana(QMainWindow):
         self._cargar_ajustes()
         self._refrescar_historial()
 
+        self.actualizador = actualizador.Actualizador(self)
+        self.actualizador.hay_actualizacion.connect(self._hay_actualizacion)
+        self.actualizador.al_dia.connect(lambda: QMessageBox.information(
+            self, APP_NOMBRE, f"Ya tienes la última versión ({APP_VERSION})."))
+        self.actualizador.error.connect(self._error_actualizacion)
+        if "--sin-actualizar" not in sys.argv:
+            QTimer.singleShot(2500, self.actualizador.buscar)
+        self._para_actualizar = False
+
+    def _hay_actualizacion(self, info):
+        manual = self.actualizador._manual
+        if not manual and self.ajustes.value("omitir_version") == info["version"]:
+            return
+        self.btn_update.setText(f"⬆ Actualizar a v{info['version']}")
+        self.btn_update.setStyleSheet(f"border-color: {CIAN}; color: {CIAN};")
+        dlg = DialogoActualizacion(self.actualizador, info, self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)  # al cerrarse se desconecta de las senales
+        dlg.exec()
+
+    def _error_actualizacion(self, msg):
+        if not any(isinstance(w, DialogoActualizacion) and w.isVisible()
+                   for w in QApplication.topLevelWidgets()):
+            QMessageBox.warning(self, APP_NOMBRE, msg)
+
+    def cerrar_para_actualizar(self):
+        self._para_actualizar = True
+        self._guardar_ajustes()
+        QApplication.quit()
+
     # -- encabezado ---------------------------------------------------------
     def _encabezado(self):
         h = QHBoxLayout()
@@ -184,6 +336,9 @@ class Ventana(QMainWindow):
         col.addLayout(fila)
         h.addLayout(col)
         h.addStretch()
+        self.btn_update = QPushButton("🔄 Buscar actualizaciones")
+        self.btn_update.clicked.connect(lambda: self.actualizador.buscar(manual=True))
+        h.addWidget(self.btn_update)
         b = QPushButton("📂  Carpeta de clips")
         b.clicked.connect(lambda: abrir_en_explorador(self._carpeta_salida()))
         h.addWidget(b)
@@ -217,13 +372,18 @@ class Ventana(QMainWindow):
                                "medium/large-v3: mas preciso, necesita buena PC o GPU")
         self.idioma = QComboBox()
         self.idioma.addItems(["es", "en", "pt"])
-        self.vertical = QCheckBox("Vertical 9:16 (Shorts / TikTok)")
+        self.formato = QComboBox()
+        for clave, texto in render.FORMATOS.items():
+            self.formato.addItem(texto, clave)
+        self.formato.setToolTip("Cámara arriba: busca tu webcam y la pone arriba del juego.\n"
+                                "Si no la encuentra, usa el juego completo.")
         self.subtitulos = QCheckBox("Subtitulos automaticos")
         for i, (txt, w) in enumerate([("Clips", self.n_clips), ("Duracion", self.duracion),
                                       ("Modelo IA", self.modelo), ("Idioma", self.idioma)]):
             g.addWidget(etiqueta(txt, "tenue"), i, 0)
             g.addWidget(w, i, 1)
-        g.addWidget(self.vertical, 4, 0, 1, 2)
+        g.addWidget(etiqueta("Formato", "tenue"), 4, 0)
+        g.addWidget(self.formato, 4, 1)
         g.addWidget(self.subtitulos, 5, 0, 1, 2)
         v.addLayout(g)
 
@@ -349,6 +509,11 @@ class Ventana(QMainWindow):
         v.addWidget(self.texto_clip)
 
         fila = QHBoxLayout()
+        self.btn_editar = QPushButton("✏️ Editar clip")
+        self.btn_editar.setObjectName("principal")
+        self.btn_editar.setToolTip("Editar subtítulos, fuente, colores y recuadro de la cámara")
+        self.btn_editar.clicked.connect(self._editar_clip)
+        v.addWidget(self.btn_editar)
         self.btn_guardar = QPushButton("💾 Guardar como...")
         self.btn_guardar.clicked.connect(self._guardar_clip)
         self.btn_ver = QPushButton("📂 Mostrar en carpeta")
@@ -374,13 +539,19 @@ class Ventana(QMainWindow):
     def _carpeta_salida(self) -> Path:
         return Path(self.ajustes.value("salida", str(motor.carpeta_salida_default())))
 
+    def _estilo_default(self) -> dict:
+        try:
+            return {**render.ESTILO_DEFAULT, **json.loads(self.ajustes.value("estilo", "{}"))}
+        except (TypeError, ValueError):
+            return dict(render.ESTILO_DEFAULT)
+
     def _cargar_ajustes(self):
         a = self.ajustes
         self.n_clips.setValue(int(a.value("clips", 5)))
         self.duracion.setValue(int(a.value("duracion", 45)))
         self.modelo.setCurrentText(a.value("modelo", "small"))
         self.idioma.setCurrentText(a.value("idioma", "es"))
-        self.vertical.setChecked(a.value("vertical", "true") in ("true", True))
+        self.formato.setCurrentIndex(max(self.formato.findData(a.value("formato", "camara")), 0))
         self.subtitulos.setChecked(a.value("subtitulos", "true") in ("true", True))
         self.lbl_salida.setText(f"Guardar en: {self._carpeta_salida()}")
 
@@ -390,7 +561,7 @@ class Ventana(QMainWindow):
         a.setValue("duracion", self.duracion.value())
         a.setValue("modelo", self.modelo.currentText())
         a.setValue("idioma", self.idioma.currentText())
-        a.setValue("vertical", "true" if self.vertical.isChecked() else "false")
+        a.setValue("formato", self.formato.currentData())
         a.setValue("subtitulos", "true" if self.subtitulos.isChecked() else "false")
 
     def _elegir_archivo(self):
@@ -422,8 +593,8 @@ class Ventana(QMainWindow):
         opciones = Opciones(
             fuente=fuente, clips=self.n_clips.value(), duracion=self.duracion.value(),
             modelo=self.modelo.currentText(), idioma=self.idioma.currentText(),
-            vertical=self.vertical.isChecked(), subtitulos=self.subtitulos.isChecked(),
-            carpeta_salida=self._carpeta_salida())
+            formato=self.formato.currentData(), subtitulos=self.subtitulos.isChecked(),
+            estilo=self._estilo_default(), carpeta_salida=self._carpeta_salida())
 
         self.registro.clear()
         self._trabajando(True)
@@ -555,7 +726,8 @@ class Ventana(QMainWindow):
         self._habilitar_clip(True)
 
     def _habilitar_clip(self, si: bool):
-        for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar, self.btn_play):
+        for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar, self.btn_play,
+                  self.btn_editar):
             b.setEnabled(si)
         if not si:
             self.lbl_clip.setText("Selecciona un clip")
@@ -577,6 +749,86 @@ class Ventana(QMainWindow):
             self.posicion.setValue(pos)
         f = lambda ms: f"{ms // 60000}:{ms // 1000 % 60:02}"
         self.lbl_tiempo.setText(f"{f(pos)} / {f(self.player.duration())}")
+
+    # -- editor -----------------------------------------------------------
+    def _editar_clip(self):
+        fila = self.lista.currentRow()
+        datos = self.datos_proyecto
+        if fila < 0 or not self.proyecto_actual:
+            return
+        if datos.get("version", 1) < 2:
+            QMessageBox.information(self, APP_NOMBRE,
+                                    "Este proyecto se creó con una versión anterior de Clipeador "
+                                    "y no se puede editar. Genera el proyecto de nuevo.")
+            return
+        if not Path(datos.get("video", "")).exists():
+            QMessageBox.warning(self, APP_NOMBRE, f"No encuentro el video original:\n"
+                                f"{datos.get('video')}\n\nSin él no se puede volver a renderizar.")
+            return
+        self.player.pause()
+        dlg = editor.EditorClip(self.proyecto_actual, datos, fila, self)
+        dlg.btn_default.clicked.connect(lambda: (
+            self.ajustes.setValue("estilo", json.dumps(dlg.leer_estilo())),
+            QMessageBox.information(dlg, APP_NOMBRE, "Listo: los próximos proyectos usarán este estilo.")))
+        if dlg.exec() != editor.QDialog.Accepted or not dlg.resultado:
+            return
+
+        r = dlg.resultado
+        clips = datos["clips"]
+        clips[fila]["subtitulos"] = r["subtitulos"]
+        clips[fila]["lo_que_dices"] = " ".join(x["t"] for x in r["subtitulos"])
+        if r["todos"]:
+            datos["estilo"], datos["diseno"] = r["estilo"], r["diseno"]
+            for c in clips:
+                c.pop("estilo", None)
+                c.pop("diseno", None)
+            indices = list(range(len(clips)))
+        else:
+            clips[fila]["estilo"], clips[fila]["diseno"] = r["estilo"], r["diseno"]
+            indices = [fila]
+        motor.guardar_proyecto(self.proyecto_actual, datos)
+        self._rerenderizar(indices, seleccionar=fila)
+
+    def _rerenderizar(self, indices, seleccionar=0):
+        # Windows bloquea un video mientras se reproduce: hay que soltarlo antes de reescribirlo
+        self.player.stop()
+        self.player.setSource(QUrl())
+        QApplication.processEvents()
+        carpeta, datos = self.proyecto_actual, self.datos_proyecto
+
+        dlg = QProgressDialog("Renderizando...", None, 0, len(indices), self)
+        dlg.setWindowTitle(APP_NOMBRE)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+
+        self._ren_dialogo, self._ren_fila = dlg, seleccionar
+        self._ren_hilo = QThread(self)
+        self._ren_tarea = TareaFondo(lambda avisar: render.rerenderizar(carpeta, datos, indices, avisar))
+        self._ren_tarea.moveToThread(self._ren_hilo)
+        self._ren_hilo.started.connect(self._ren_tarea.correr)
+        # IMPORTANTE: conectar a METODOS de la ventana (no a lambdas). Asi Qt los ejecuta
+        # en el hilo de la ventana. Una lambda se ejecutaria en el hilo de trabajo, y desde
+        # ahi no se puede tocar la interfaz ni esperar al propio hilo (se congela).
+        self._ren_tarea.progreso.connect(self._ren_progreso)
+        self._ren_tarea.terminado.connect(self._ren_fin)
+        self._ren_tarea.fallo.connect(self._ren_fin)
+        self._ren_hilo.start()
+
+    def _ren_progreso(self, n, total, msg):
+        self._ren_dialogo.setValue(n)
+        self._ren_dialogo.setLabelText(msg)
+
+    def _ren_fin(self, error: str = ""):
+        self._ren_hilo.quit()
+        self._ren_hilo.wait()
+        self._ren_dialogo.close()
+        self._ren_hilo = self._ren_tarea = None
+        if error:
+            QMessageBox.warning(self, APP_NOMBRE, error)
+        self._cambiar_proyecto(self.historial.currentIndex())
+        self.lista.setCurrentRow(self._ren_fila)
+        self.estado.setText("❌ Error al renderizar." if error else "✅ Clip actualizado.")
 
     # -- acciones sobre clips ----------------------------------------------
     def _guardar_clip(self):
@@ -639,6 +891,28 @@ class Ventana(QMainWindow):
         e.accept()
 
 
+def _probar_detector():
+    import cv2
+    d = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    if d.empty():
+        raise RuntimeError("no se cargo el detector de caras")
+    return cv2.__version__
+
+
+def _probar_fuentes():
+    fuentes = render.fuentes_incluidas()
+    if not fuentes:
+        raise RuntimeError("no se encontraron las fuentes incluidas")
+    return ", ".join(fuentes)
+
+
+def _probar_https():
+    from PySide6.QtNetwork import QSslSocket
+    if not QSslSocket.supportsSsl():
+        raise RuntimeError("Qt no tiene soporte TLS: el actualizador no podria conectarse")
+    return QSslSocket.activeBackend()
+
+
 def autoprueba() -> int:
     """Verifica que el .exe trae todo lo necesario (lo usa GitHub Actions).
     Escribe el resultado en autoprueba.txt junto al ejecutable."""
@@ -650,6 +924,9 @@ def autoprueba() -> int:
         "faster_whisper + VAD": lambda: __import__("faster_whisper.vad", fromlist=["x"])
             .get_speech_timestamps(__import__("numpy").zeros(16000 * 2, dtype="float32")) or "ok",
         "PySide6 multimedia": lambda: QMediaPlayer.__name__,
+        "OpenCV detector de caras": _probar_detector,
+        "fuentes incluidas": _probar_fuentes,
+        "HTTPS (actualizaciones)": _probar_https,
     }
     for nombre, f in pruebas.items():
         try:
@@ -677,6 +954,8 @@ def main():
     app.setOrganizationName(APP_AUTOR)
     app.setStyle("Fusion")
     app.setStyleSheet(ESTILO)
+    for archivo in render.fuentes_incluidas().values():  # para verlas en el editor
+        QFontDatabase.addApplicationFont(str(archivo))
     w = Ventana()
     w.show()
     if "--captura" in sys.argv:  # usado solo para pruebas automaticas
