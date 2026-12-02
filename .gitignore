@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+build/
+dist/
+portable/
+salida/
+ffmpeg/
+ffmpeg_tmp/
+ffmpeg.zip
+datos/
+clips/
+*.mp4
+*.wav
+autoprueba.txt
+.venv/
+venv/

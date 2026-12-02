@@ -1,0 +1,688 @@
+"""
+CLIPEADOR - App de escritorio - by QuttaDev
+
+    python app.py
+
+La ventana NO hace el trabajo pesado: se lo pide al Motor (motor.py) en un
+hilo aparte. Si lo hiciera en el hilo principal, la ventana se congelaria
+("No responde") mientras Whisper transcribe.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QIcon, QPixmap
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter,
+                               QVBoxLayout, QWidget)
+
+import motor
+from motor import (APP_AUTOR, APP_NOMBRE, APP_VERSION, MODELOS_WHISPER, Cancelado,
+                   ErrorClipeador, Motor, Opciones)
+
+
+def recurso(nombre: str) -> str:
+    base = Path(getattr(sys, "_MEIPASS", motor.carpeta_app()))
+    return str(base / "recursos" / nombre)
+
+
+def abrir_en_explorador(ruta: Path):
+    """Abre la carpeta y, en Windows, deja seleccionado el archivo."""
+    if os.name == "nt" and ruta.is_file():
+        subprocess.Popen(["explorer", "/select,", str(ruta)])
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(ruta if ruta.is_dir() else ruta.parent)))
+
+
+# ---------------------------------------------------------------------------
+# Estilo visual QuttaDev (tema oscuro)
+# ---------------------------------------------------------------------------
+VIOLETA = "#8B5CF6"
+CIAN = "#22D3EE"
+ESTILO = f"""
+* {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 13px; color: #E5E7EB; }}
+QMainWindow, QWidget#raiz {{ background: #0F1117; }}
+QFrame#panel {{ background: #171A23; border: 1px solid #262A36; border-radius: 12px; }}
+QLabel#titulo {{ font-size: 22px; font-weight: 700; color: white; }}
+QLabel#marca {{ color: {CIAN}; font-weight: 600; }}
+QLabel#version {{ color: #6B7280; }}
+QLabel#seccion {{ font-size: 15px; font-weight: 700; color: white; }}
+QLabel#tenue {{ color: #9CA3AF; }}
+QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {{
+    background: #0F1117; border: 1px solid #2D3240; border-radius: 8px; padding: 7px; }}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {VIOLETA}; }}
+QComboBox QAbstractItemView {{ background: #171A23; selection-background-color: {VIOLETA}; }}
+QPushButton {{ background: #232736; border: 1px solid #2D3240; border-radius: 8px;
+    padding: 8px 14px; }}
+QPushButton:hover {{ background: #2C3142; border-color: {VIOLETA}; }}
+QPushButton:disabled {{ color: #4B5563; background: #1A1D27; }}
+QPushButton#principal {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 {VIOLETA}, stop:1 {CIAN}); border: none; color: white; font-weight: 700;
+    font-size: 15px; padding: 12px; }}
+QPushButton#principal:disabled {{ background: #2C3142; color: #6B7280; }}
+QPushButton#peligro:hover {{ border-color: #EF4444; color: #FCA5A5; }}
+QProgressBar {{ background: #0F1117; border: 1px solid #2D3240; border-radius: 8px;
+    text-align: center; height: 22px; }}
+QProgressBar::chunk {{ border-radius: 7px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 {VIOLETA}, stop:1 {CIAN}); }}
+QListWidget {{ background: transparent; border: none; outline: none; }}
+QListWidget::item {{ background: #1D2130; border-radius: 10px; margin: 4px; padding: 6px; }}
+QListWidget::item:selected {{ background: #2A2250; border: 1px solid {VIOLETA}; }}
+QListWidget::item:hover {{ background: #252A3A; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; }}
+QSlider::groove:horizontal {{ height: 6px; background: #2D3240; border-radius: 3px; }}
+QSlider::sub-page:horizontal {{ background: {VIOLETA}; border-radius: 3px; }}
+QSlider::handle:horizontal {{ background: white; width: 14px; margin: -5px 0; border-radius: 7px; }}
+QSplitter::handle {{ background: #0F1117; width: 8px; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; }}
+QScrollBar::handle:vertical {{ background: #2D3240; border-radius: 5px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+"""
+
+
+# ---------------------------------------------------------------------------
+# Trabajador: corre el Motor en otro hilo y avisa a la ventana con senales
+# ---------------------------------------------------------------------------
+class Trabajador(QObject):
+    progreso = Signal(float, str)
+    terminado = Signal(str)
+    fallo = Signal(str)
+    cancelado = Signal()
+
+    def __init__(self, opciones: Opciones):
+        super().__init__()
+        self.opciones = opciones
+        self.motor = None
+
+    def correr(self):
+        try:
+            self.motor = Motor(self.opciones, progreso=self.progreso.emit)
+            carpeta = self.motor.ejecutar()
+            self.terminado.emit(str(carpeta))
+        except Cancelado:
+            self.cancelado.emit()
+        except ErrorClipeador as e:
+            self.fallo.emit(str(e))
+        except Exception as e:  # cualquier error inesperado tambien se muestra
+            self.fallo.emit(f"Error inesperado: {type(e).__name__}: {e}")
+
+    def cancelar(self):
+        if self.motor:
+            self.motor.cancelar()
+
+
+def panel() -> QFrame:
+    f = QFrame()
+    f.setObjectName("panel")
+    return f
+
+
+def etiqueta(texto, nombre=None):
+    l = QLabel(texto)
+    if nombre:
+        l.setObjectName(nombre)
+    return l
+
+
+# ---------------------------------------------------------------------------
+# Ventana principal
+# ---------------------------------------------------------------------------
+class Ventana(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NOMBRE} · by {APP_AUTOR}")
+        self.setWindowIcon(QIcon(recurso("icono.png")))
+        self.resize(1320, 820)
+        self.ajustes = QSettings(APP_AUTOR, APP_NOMBRE)
+        self.hilo = None
+        self.trabajador = None
+        self.proyecto_actual: Path | None = None
+        self.datos_proyecto: dict = {}
+
+        raiz = QWidget()
+        raiz.setObjectName("raiz")
+        self.setCentralWidget(raiz)
+        v = QVBoxLayout(raiz)
+        v.setContentsMargins(16, 12, 16, 16)
+        v.setSpacing(12)
+        v.addLayout(self._encabezado())
+
+        div = QSplitter(Qt.Horizontal)
+        div.addWidget(self._panel_generar())
+        div.addWidget(self._panel_galeria())
+        div.addWidget(self._panel_reproductor())
+        div.setSizes([360, 420, 540])
+        div.setChildrenCollapsible(False)
+        v.addWidget(div, 1)
+
+        self._cargar_ajustes()
+        self._refrescar_historial()
+
+    # -- encabezado ---------------------------------------------------------
+    def _encabezado(self):
+        h = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(QPixmap(recurso("logo_128.png")).scaled(
+            40, 40, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        h.addWidget(logo)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        col.addWidget(etiqueta(APP_NOMBRE, "titulo"))
+        fila = QHBoxLayout()
+        fila.setSpacing(10)
+        fila.addWidget(etiqueta(f"by {APP_AUTOR}", "marca"))
+        fila.addWidget(etiqueta(f"v{APP_VERSION}", "version"))
+        fila.addStretch()
+        col.addLayout(fila)
+        h.addLayout(col)
+        h.addStretch()
+        b = QPushButton("📂  Carpeta de clips")
+        b.clicked.connect(lambda: abrir_en_explorador(self._carpeta_salida()))
+        h.addWidget(b)
+        return h
+
+    # -- columna 1: generar -------------------------------------------------
+    def _panel_generar(self):
+        p = panel()
+        v = QVBoxLayout(p)
+        v.setContentsMargins(16, 16, 16, 16)
+        v.setSpacing(10)
+        v.addWidget(etiqueta("Nuevo proyecto", "seccion"))
+        v.addWidget(etiqueta("Pega el link de tu directo (YouTube, Twitch, Kick) "
+                             "o abre tu grabacion de OBS.", "tenue"))
+        self.entrada = QLineEdit()
+        self.entrada.setPlaceholderText("https://...  o  C:\\Videos\\directo.mp4")
+        self.entrada.returnPressed.connect(self.generar)
+        v.addWidget(self.entrada)
+        b = QPushButton("🎞  Abrir archivo de video...")
+        b.clicked.connect(self._elegir_archivo)
+        v.addWidget(b)
+
+        g = QGridLayout()
+        g.setVerticalSpacing(8)
+        self.n_clips = QSpinBox(minimum=1, maximum=30, value=5)
+        self.duracion = QSpinBox(minimum=10, maximum=180, value=45, suffix=" s")
+        self.modelo = QComboBox()
+        self.modelo.addItems(MODELOS_WHISPER)
+        self.modelo.setToolTip("tiny/base: rapido, menos preciso\n"
+                               "small: equilibrado (recomendado)\n"
+                               "medium/large-v3: mas preciso, necesita buena PC o GPU")
+        self.idioma = QComboBox()
+        self.idioma.addItems(["es", "en", "pt"])
+        self.vertical = QCheckBox("Vertical 9:16 (Shorts / TikTok)")
+        self.subtitulos = QCheckBox("Subtitulos automaticos")
+        for i, (txt, w) in enumerate([("Clips", self.n_clips), ("Duracion", self.duracion),
+                                      ("Modelo IA", self.modelo), ("Idioma", self.idioma)]):
+            g.addWidget(etiqueta(txt, "tenue"), i, 0)
+            g.addWidget(w, i, 1)
+        g.addWidget(self.vertical, 4, 0, 1, 2)
+        g.addWidget(self.subtitulos, 5, 0, 1, 2)
+        v.addLayout(g)
+
+        fila = QHBoxLayout()
+        self.lbl_salida = etiqueta("", "tenue")
+        self.lbl_salida.setWordWrap(True)
+        fila.addWidget(self.lbl_salida, 1)
+        b = QPushButton("Cambiar")
+        b.clicked.connect(self._elegir_salida)
+        fila.addWidget(b)
+        v.addLayout(fila)
+
+        self.btn_generar = QPushButton("✨  Generar clips")
+        self.btn_generar.setObjectName("principal")
+        self.btn_generar.clicked.connect(self.generar)
+        v.addWidget(self.btn_generar)
+        self.btn_cancelar = QPushButton("Cancelar")
+        self.btn_cancelar.setObjectName("peligro")
+        self.btn_cancelar.clicked.connect(self.cancelar)
+        self.btn_cancelar.hide()
+        v.addWidget(self.btn_cancelar)
+
+        self.barra = QProgressBar()
+        self.barra.setRange(0, 1000)
+        self.barra.setFormat("")
+        v.addWidget(self.barra)
+        self.estado = etiqueta("Listo para trabajar.", "tenue")
+        self.estado.setWordWrap(True)
+        v.addWidget(self.estado)
+        self.registro = QPlainTextEdit(readOnly=True)
+        self.registro.setMaximumBlockCount(500)
+        self.registro.setFont(QFont("Consolas", 9))
+        v.addWidget(self.registro, 1)
+        return p
+
+    # -- columna 2: galeria -------------------------------------------------
+    def _panel_galeria(self):
+        p = panel()
+        v = QVBoxLayout(p)
+        v.setContentsMargins(16, 16, 16, 16)
+        v.addWidget(etiqueta("Mis clips", "seccion"))
+        fila = QHBoxLayout()
+        self.historial = QComboBox()
+        self.historial.currentIndexChanged.connect(self._cambiar_proyecto)
+        fila.addWidget(self.historial, 1)
+        b = QPushButton("⟳")
+        b.setToolTip("Recargar")
+        b.setFixedWidth(40)
+        b.clicked.connect(self._refrescar_historial)
+        fila.addWidget(b)
+        v.addLayout(fila)
+        self.lbl_proyecto = etiqueta("", "tenue")
+        self.lbl_proyecto.setWordWrap(True)
+        v.addWidget(self.lbl_proyecto)
+
+        self.lista = QListWidget()
+        self.lista.setIconSize(QSize(68, 120))
+        self.lista.setSpacing(2)
+        self.lista.currentRowChanged.connect(self._seleccionar_clip)
+        v.addWidget(self.lista, 1)
+
+        fila = QHBoxLayout()
+        b = QPushButton("📂 Abrir carpeta")
+        b.clicked.connect(lambda: self.proyecto_actual and abrir_en_explorador(self.proyecto_actual))
+        fila.addWidget(b)
+        b = QPushButton("💾 Exportar todos...")
+        b.clicked.connect(self._exportar_todos)
+        fila.addWidget(b)
+        v.addLayout(fila)
+        b = QPushButton("🗑 Eliminar proyecto")
+        b.setObjectName("peligro")
+        b.clicked.connect(self._eliminar_proyecto)
+        v.addWidget(b)
+        return p
+
+    # -- columna 3: reproductor --------------------------------------------
+    def _panel_reproductor(self):
+        p = panel()
+        v = QVBoxLayout(p)
+        v.setContentsMargins(16, 16, 16, 16)
+        self.lbl_clip = etiqueta("Selecciona un clip", "seccion")
+        v.addWidget(self.lbl_clip)
+
+        self.video = QVideoWidget()
+        self.video.setStyleSheet("background: black; border-radius: 10px;")
+        self.video.setMinimumHeight(300)
+        v.addWidget(self.video, 1)
+        self.player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.player.setAudioOutput(self.audio)
+        self.player.setVideoOutput(self.video)
+        self.player.positionChanged.connect(self._pos_cambio)
+        self.player.durationChanged.connect(lambda d: self.posicion.setRange(0, d))
+        self.player.playbackStateChanged.connect(self._estado_player)
+
+        fila = QHBoxLayout()
+        self.btn_play = QPushButton("▶")
+        self.btn_play.setFixedWidth(48)
+        self.btn_play.clicked.connect(self._play_pausa)
+        fila.addWidget(self.btn_play)
+        self.posicion = QSlider(Qt.Horizontal)
+        self.posicion.sliderMoved.connect(self.player.setPosition)
+        fila.addWidget(self.posicion, 1)
+        self.lbl_tiempo = etiqueta("0:00 / 0:00", "tenue")
+        fila.addWidget(self.lbl_tiempo)
+        self.volumen = QSlider(Qt.Horizontal)
+        self.volumen.setRange(0, 100)
+        self.volumen.setValue(80)
+        self.volumen.setFixedWidth(80)
+        self.volumen.valueChanged.connect(lambda x: self.audio.setVolume(x / 100))
+        self.audio.setVolume(0.8)
+        fila.addWidget(etiqueta("🔊"))
+        fila.addWidget(self.volumen)
+        v.addLayout(fila)
+
+        self.detalle = etiqueta("", "tenue")
+        self.detalle.setWordWrap(True)
+        v.addWidget(self.detalle)
+        self.texto_clip = QPlainTextEdit(readOnly=True)
+        self.texto_clip.setPlaceholderText("Aqui aparece lo que dices en el clip "
+                                           "(util para el titulo y la descripcion).")
+        self.texto_clip.setMaximumHeight(110)
+        v.addWidget(self.texto_clip)
+
+        fila = QHBoxLayout()
+        self.btn_guardar = QPushButton("💾 Guardar como...")
+        self.btn_guardar.clicked.connect(self._guardar_clip)
+        self.btn_ver = QPushButton("📂 Mostrar en carpeta")
+        self.btn_ver.clicked.connect(lambda: self._clip_actual() and
+                                     abrir_en_explorador(self._clip_actual()))
+        self.btn_copiar = QPushButton("📋 Copiar texto")
+        self.btn_copiar.clicked.connect(
+            lambda: QApplication.clipboard().setText(self.texto_clip.toPlainText()))
+        self.btn_borrar = QPushButton("🗑")
+        self.btn_borrar.setObjectName("peligro")
+        self.btn_borrar.setFixedWidth(44)
+        self.btn_borrar.setToolTip("Eliminar este clip")
+        self.btn_borrar.clicked.connect(self._eliminar_clip)
+        for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar):
+            fila.addWidget(b)
+        v.addLayout(fila)
+        self._habilitar_clip(False)
+        return p
+
+    # -----------------------------------------------------------------------
+    # Ajustes (se recuerdan entre sesiones)
+    # -----------------------------------------------------------------------
+    def _carpeta_salida(self) -> Path:
+        return Path(self.ajustes.value("salida", str(motor.carpeta_salida_default())))
+
+    def _cargar_ajustes(self):
+        a = self.ajustes
+        self.n_clips.setValue(int(a.value("clips", 5)))
+        self.duracion.setValue(int(a.value("duracion", 45)))
+        self.modelo.setCurrentText(a.value("modelo", "small"))
+        self.idioma.setCurrentText(a.value("idioma", "es"))
+        self.vertical.setChecked(a.value("vertical", "true") in ("true", True))
+        self.subtitulos.setChecked(a.value("subtitulos", "true") in ("true", True))
+        self.lbl_salida.setText(f"Guardar en: {self._carpeta_salida()}")
+
+    def _guardar_ajustes(self):
+        a = self.ajustes
+        a.setValue("clips", self.n_clips.value())
+        a.setValue("duracion", self.duracion.value())
+        a.setValue("modelo", self.modelo.currentText())
+        a.setValue("idioma", self.idioma.currentText())
+        a.setValue("vertical", "true" if self.vertical.isChecked() else "false")
+        a.setValue("subtitulos", "true" if self.subtitulos.isChecked() else "false")
+
+    def _elegir_archivo(self):
+        ruta, _ = QFileDialog.getOpenFileName(
+            self, "Elige tu video", str(Path.home() / "Videos"),
+            "Videos (*.mp4 *.mkv *.mov *.flv *.webm *.ts);;Todos (*.*)")
+        if ruta:
+            self.entrada.setText(ruta)
+
+    def _elegir_salida(self):
+        d = QFileDialog.getExistingDirectory(self, "Carpeta para guardar clips",
+                                             str(self._carpeta_salida()))
+        if d:
+            self.ajustes.setValue("salida", d)
+            self.lbl_salida.setText(f"Guardar en: {d}")
+            self._refrescar_historial()
+
+    # -----------------------------------------------------------------------
+    # Generar
+    # -----------------------------------------------------------------------
+    def generar(self):
+        fuente = self.entrada.text().strip().strip('"')
+        if not fuente:
+            QMessageBox.information(self, APP_NOMBRE, "Pega un link o abre un archivo de video.")
+            return
+        if self.hilo:
+            return
+        self._guardar_ajustes()
+        opciones = Opciones(
+            fuente=fuente, clips=self.n_clips.value(), duracion=self.duracion.value(),
+            modelo=self.modelo.currentText(), idioma=self.idioma.currentText(),
+            vertical=self.vertical.isChecked(), subtitulos=self.subtitulos.isChecked(),
+            carpeta_salida=self._carpeta_salida())
+
+        self.registro.clear()
+        self._trabajando(True)
+        self.hilo = QThread(self)
+        self.trabajador = Trabajador(opciones)
+        self.trabajador.moveToThread(self.hilo)
+        self.hilo.started.connect(self.trabajador.correr)
+        self.trabajador.progreso.connect(self._progreso)
+        self.trabajador.terminado.connect(self._terminado)
+        self.trabajador.fallo.connect(self._fallo)
+        self.trabajador.cancelado.connect(self._cancelado)
+        for s in (self.trabajador.terminado, self.trabajador.fallo, self.trabajador.cancelado):
+            s.connect(self._limpiar_hilo)
+        self.hilo.start()
+
+    def cancelar(self):
+        if self.trabajador:
+            self.estado.setText("Cancelando... (termina el paso actual)")
+            self.btn_cancelar.setEnabled(False)
+            self.trabajador.cancelar()
+
+    def _trabajando(self, si: bool):
+        self.btn_generar.setEnabled(not si)
+        self.btn_cancelar.setVisible(si)
+        self.btn_cancelar.setEnabled(True)
+        self.entrada.setEnabled(not si)
+        if si:
+            self.barra.setValue(0)
+            self.barra.setFormat("%p%")
+
+    def _progreso(self, pct: float, msg: str):
+        self.barra.setValue(int(pct * 10))
+        self.estado.setText(msg)
+        ultimo = self.registro.toPlainText().rsplit("\n", 1)[-1]
+        # las lineas de "Transcribiendo 41%" se reemplazan para no llenar el registro
+        if ultimo.split(" ")[0:1] == msg.split(" ")[0:1] and "%" in msg:
+            cursor = self.registro.textCursor()
+            cursor.movePosition(cursor.MoveOperation.End)
+            cursor.select(cursor.SelectionType.LineUnderCursor)
+            cursor.insertText(msg)
+        else:
+            self.registro.appendPlainText(msg)
+
+    def _terminado(self, carpeta: str):
+        self.estado.setText("✅ ¡Clips listos!")
+        self._refrescar_historial(seleccionar=Path(carpeta))
+        QApplication.alert(self)
+
+    def _fallo(self, msg: str):
+        self.estado.setText("❌ Hubo un problema.")
+        self.registro.appendPlainText("\n" + msg)
+        QMessageBox.warning(self, APP_NOMBRE, msg)
+
+    def _cancelado(self):
+        self.estado.setText("Cancelado.")
+        self.barra.setValue(0)
+
+    def _limpiar_hilo(self, *_):
+        self._trabajando(False)
+        self.hilo.quit()
+        self.hilo.wait()
+        self.hilo = None
+        self.trabajador = None
+
+    # -----------------------------------------------------------------------
+    # Galeria
+    # -----------------------------------------------------------------------
+    def _refrescar_historial(self, seleccionar: Path | None = None):
+        actual = seleccionar or self.proyecto_actual
+        self.historial.blockSignals(True)
+        self.historial.clear()
+        proyectos = motor.listar_proyectos(self._carpeta_salida())
+        for p in proyectos:
+            self.historial.addItem(p.name, str(p))
+        idx = next((i for i, p in enumerate(proyectos) if actual and p == actual), 0)
+        self.historial.blockSignals(False)
+        if proyectos:
+            self.historial.setCurrentIndex(idx)
+            self._cambiar_proyecto(idx)
+        else:
+            self.historial.addItem("Aun no tienes proyectos")
+            self.proyecto_actual = None
+            self.lista.clear()
+            self.lbl_proyecto.setText("Genera tu primer proyecto en el panel de la izquierda.")
+
+    def _cambiar_proyecto(self, idx: int):
+        ruta = self.historial.itemData(idx)
+        if not ruta:
+            return
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.proyecto_actual = Path(ruta)
+        self.datos_proyecto = motor.leer_proyecto(self.proyecto_actual)
+        clips = self.datos_proyecto.get("clips", [])
+        self.lbl_proyecto.setText(f"{self.datos_proyecto.get('titulo', '')}\n"
+                                  f"{len(clips)} clips · {self.datos_proyecto.get('creado', '')}")
+        self.lista.clear()
+        for i, c in enumerate(clips, 1):
+            mini = self.proyecto_actual / Path(c["archivo"]).with_suffix(".jpg").name
+            item = QListWidgetItem(
+                f"Clip {i}\n⏱ {c['inicio']}  ·  {c['duracion_s']:.0f} s\n⭐ puntaje {c['puntaje']}")
+            if mini.exists():
+                item.setIcon(QIcon(str(mini)))
+            self.lista.addItem(item)
+        if clips:
+            self.lista.setCurrentRow(0)
+        else:
+            self._habilitar_clip(False)
+
+    def _clip_actual(self) -> Path | None:
+        fila = self.lista.currentRow()
+        clips = self.datos_proyecto.get("clips", [])
+        if self.proyecto_actual and 0 <= fila < len(clips):
+            return self.proyecto_actual / clips[fila]["archivo"]
+        return None
+
+    def _seleccionar_clip(self, fila: int):
+        clips = self.datos_proyecto.get("clips", [])
+        if not (0 <= fila < len(clips)):
+            self._habilitar_clip(False)
+            return
+        c = clips[fila]
+        self.lbl_clip.setText(f"Clip {fila + 1}")
+        self.detalle.setText(f"Empieza en {c['inicio']} del directo · {c['duracion_s']:.0f} s · "
+                             f"puntaje {c['puntaje']}\n{c['archivo']}")
+        self.texto_clip.setPlainText(c.get("lo_que_dices", ""))
+        self.player.setSource(QUrl.fromLocalFile(str(self._clip_actual())))
+        self.player.play()
+        self._habilitar_clip(True)
+
+    def _habilitar_clip(self, si: bool):
+        for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar, self.btn_play):
+            b.setEnabled(si)
+        if not si:
+            self.lbl_clip.setText("Selecciona un clip")
+            self.detalle.setText("")
+            self.texto_clip.clear()
+
+    # -- reproductor --------------------------------------------------------
+    def _play_pausa(self):
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def _estado_player(self, estado):
+        self.btn_play.setText("⏸" if estado == QMediaPlayer.PlayingState else "▶")
+
+    def _pos_cambio(self, pos):
+        if not self.posicion.isSliderDown():
+            self.posicion.setValue(pos)
+        f = lambda ms: f"{ms // 60000}:{ms // 1000 % 60:02}"
+        self.lbl_tiempo.setText(f"{f(pos)} / {f(self.player.duration())}")
+
+    # -- acciones sobre clips ----------------------------------------------
+    def _guardar_clip(self):
+        clip = self._clip_actual()
+        if not clip:
+            return
+        destino, _ = QFileDialog.getSaveFileName(
+            self, "Guardar clip", str(Path.home() / "Downloads" / clip.name), "Video MP4 (*.mp4)")
+        if destino:
+            shutil.copy2(clip, destino)
+            self.estado.setText(f"Guardado: {destino}")
+
+    def _exportar_todos(self):
+        if not self.proyecto_actual:
+            return
+        d = QFileDialog.getExistingDirectory(self, "Exportar todos los clips a...",
+                                             str(Path.home() / "Downloads"))
+        if not d:
+            return
+        n = 0
+        for c in self.datos_proyecto.get("clips", []):
+            shutil.copy2(self.proyecto_actual / c["archivo"], Path(d) / c["archivo"])
+            n += 1
+        self.estado.setText(f"{n} clips exportados a {d}")
+        abrir_en_explorador(Path(d))
+
+    def _eliminar_clip(self):
+        clip = self._clip_actual()
+        if not clip or QMessageBox.question(
+                self, APP_NOMBRE, f"¿Eliminar {clip.name}?") != QMessageBox.Yes:
+            return
+        self.player.stop()
+        self.player.setSource(QUrl())
+        QApplication.processEvents()  # Windows: soltar el archivo antes de borrarlo
+        clip.unlink(missing_ok=True)
+        clip.with_suffix(".jpg").unlink(missing_ok=True)
+        self._cambiar_proyecto(self.historial.currentIndex())
+
+    def _eliminar_proyecto(self):
+        if not self.proyecto_actual or QMessageBox.question(
+                self, APP_NOMBRE, f"¿Eliminar el proyecto completo?\n\n{self.proyecto_actual.name}"
+        ) != QMessageBox.Yes:
+            return
+        self.player.stop()
+        self.player.setSource(QUrl())
+        QApplication.processEvents()
+        shutil.rmtree(self.proyecto_actual, ignore_errors=True)
+        self.proyecto_actual = None
+        self._refrescar_historial()
+
+    def closeEvent(self, e):
+        if self.hilo and QMessageBox.question(
+                self, APP_NOMBRE, "Se estan generando clips. ¿Cerrar de todas formas?"
+        ) != QMessageBox.Yes:
+            e.ignore()
+            return
+        if self.trabajador:
+            self.trabajador.cancelar()
+        self._guardar_ajustes()
+        e.accept()
+
+
+def autoprueba() -> int:
+    """Verifica que el .exe trae todo lo necesario (lo usa GitHub Actions).
+    Escribe el resultado en autoprueba.txt junto al ejecutable."""
+    lineas, ok = [], True
+    pruebas = {
+        "ffmpeg": lambda: motor.ruta_ffmpeg(),
+        "yt_dlp": lambda: __import__("yt_dlp").version.__version__,
+        "ctranslate2": lambda: __import__("ctranslate2").__version__,
+        "faster_whisper + VAD": lambda: __import__("faster_whisper.vad", fromlist=["x"])
+            .get_speech_timestamps(__import__("numpy").zeros(16000 * 2, dtype="float32")) or "ok",
+        "PySide6 multimedia": lambda: QMediaPlayer.__name__,
+    }
+    for nombre, f in pruebas.items():
+        try:
+            lineas.append(f"OK    {nombre}: {f()}")
+        except Exception as e:
+            ok = False
+            lineas.append(f"FALLO {nombre}: {type(e).__name__}: {e}")
+    lineas.append("RESULTADO: " + ("OK" if ok else "FALLO"))
+    (motor.carpeta_app() / "autoprueba.txt").write_text("\n".join(lineas), encoding="utf-8")
+    print("\n".join(lineas))
+    return 0 if ok else 1
+
+
+def main():
+    if "--autoprueba" in sys.argv:
+        sys.exit(autoprueba())
+    if os.name == "nt":  # icono correcto en la barra de tareas de Windows
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("QuttaDev.Clipeador")
+        except Exception:
+            pass
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NOMBRE)
+    app.setOrganizationName(APP_AUTOR)
+    app.setStyle("Fusion")
+    app.setStyleSheet(ESTILO)
+    w = Ventana()
+    w.show()
+    if "--captura" in sys.argv:  # usado solo para pruebas automaticas
+        QTimer.singleShot(1500, lambda: (w.grab().save(sys.argv[-1]), app.quit()))
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
