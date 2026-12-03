@@ -1,0 +1,74 @@
+{
+  "_nota": "Lista curada de hashtags. Viaja con la capa de codigo: se actualiza con las actualizaciones pequenas. Revisar cada mes.",
+  "actualizado": "2026-12",
+  "alcance": {
+    "tiktok": ["#parati", "#fyp", "#viral"],
+    "youtube": ["#shorts"]
+  },
+  "regional": ["#mexico", "#latam"],
+  "generales_gaming": ["#gaming", "#gamer", "#streamer", "#gameplay", "#clips"],
+  "juegos": {
+    "minecraft": {
+      "nombre": "Minecraft",
+      "palabras": ["minecraft", "maincra", "creeper", "aldeano", "nether", "bedrock", "java", "spigot", "paper", "bukkit", "mod", "plugin", "servidor", "xray"],
+      "principal": "#minecraft",
+      "nicho": {
+        "humor": ["#minecraftmemes", "#minecraftfunny"],
+        "tutorial": ["#minecrafttutorial", "#minecrafttips"],
+        "servidor": ["#minecraftserver", "#minecraftjava"],
+        "pvp": ["#minecraftpvp", "#minecraftsurvival"],
+        "general": ["#minecraftsurvival", "#minecraftjava"]
+      }
+    },
+    "fortnite": {
+      "nombre": "Fortnite",
+      "palabras": ["fortnite", "victoria magistral", "battle pass", "zero build"],
+      "principal": "#fortnite",
+      "nicho": {
+        "humor": ["#fortnitememes", "#fortnitefunny"],
+        "general": ["#fortniteclips", "#fortnitebattleroyale"]
+      }
+    },
+    "gta": {
+      "nombre": "GTA",
+      "palabras": ["gta", "grand theft auto", "los santos", "vice city", "roleplay", "gtarp"],
+      "principal": "#gta",
+      "nicho": {
+        "humor": ["#gtafunny", "#gtarp"],
+        "general": ["#gta5", "#gta6"]
+      }
+    },
+    "apex": {
+      "nombre": "Apex Legends",
+      "palabras": ["apex", "apex legends", "leyendas"],
+      "principal": "#apexlegends",
+      "nicho": {"general": ["#apexclips", "#apex"]}
+    },
+    "valorant": {
+      "nombre": "Valorant",
+      "palabras": ["valorant", "spike", "ace"],
+      "principal": "#valorant",
+      "nicho": {"general": ["#valorantclips", "#valorantmemes"]}
+    },
+    "roblox": {
+      "nombre": "Roblox",
+      "palabras": ["roblox", "robux", "brookhaven"],
+      "principal": "#roblox",
+      "nicho": {"general": ["#robloxmemes", "#robloxfunny"]}
+    },
+    "cod": {
+      "nombre": "Call of Duty",
+      "palabras": ["warzone", "call of duty", "cod", "black ops"],
+      "principal": "#warzone",
+      "nicho": {"general": ["#callofduty", "#codclips"]}
+    }
+  },
+  "temas": {
+    "humor": ["#humor", "#memes"],
+    "rage": ["#rage", "#humor"],
+    "tutorial": ["#tutorial", "#aprendeentiktok"],
+    "servidor": ["#programacion", "#tutorial"],
+    "pvp": ["#pvp", "#gameplay"],
+    "general": ["#gameplay"]
+  }
+}

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
 import actualizador
 import ayuda
 import ayuda_ui
+import publicar_ui
 from ayuda_ui import BotonAyuda, con_ayuda, descripcion, titulo_opcion
 import editor
 import gpu
@@ -1093,6 +1094,10 @@ class Ventana(QMainWindow):
                                 tip=ayuda.OPCIONES["editar"]["corto"])
         self.btn_editar.clicked.connect(self._editar_clip)
         fila.addWidget(self.btn_editar, 1)
+        self.btn_publicar = boton("Publicar", "send", "secundario",
+                                  tip=ayuda.OPCIONES["publicar"]["corto"])
+        self.btn_publicar.clicked.connect(self._publicar)
+        fila.addWidget(self.btn_publicar)
         self.btn_guardar = boton("", "download", "icono", tip="Guardar como...")
         self.btn_guardar.clicked.connect(self._guardar_clip)
         self.btn_ver = boton("", "folder-open", "icono", tip="Mostrar en carpeta")
@@ -1418,7 +1423,7 @@ class Ventana(QMainWindow):
 
     def _habilitar_clip(self, si: bool):
         for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar, self.btn_play,
-                  self.btn_editar):
+                  self.btn_editar, self.btn_publicar):
             b.setEnabled(si)
         if not si:
             self.lbl_clip.setText("Selecciona un clip")
@@ -1443,6 +1448,17 @@ class Ventana(QMainWindow):
             self.posicion.setValue(pos)
         f = lambda ms: f"{ms // 60000}:{ms // 1000 % 60:02}"
         self.lbl_tiempo.setText(f"{f(pos)} / {f(self.player.duration())}")
+
+    # -- publicar -----------------------------------------------------------
+    def _publicar(self):
+        if not self.proyecto_actual or not self.datos_proyecto.get("clips"):
+            return
+        self.player.pause()
+        fila = max(self.lista.currentRow(), 0)
+        publicar_ui.DialogoPublicar(self.proyecto_actual, self.datos_proyecto, fila,
+                                    self.ajustes, self).exec()
+        self._cambiar_proyecto(self.historial.currentIndex())
+        self.lista.setCurrentRow(fila)
 
     # -- editor -----------------------------------------------------------
     def _editar_clip(self):

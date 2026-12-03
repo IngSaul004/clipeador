@@ -27,8 +27,6 @@ import traceback
 from pathlib import Path
 
 EXE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
-NUESTROS = ("app", "motor", "render", "editor", "gpu", "actualizador", "tema", "ayuda",
-            "ayuda_ui", "yt_dlp")
 
 
 def carpeta_datos() -> Path:
@@ -87,10 +85,13 @@ def candidatos() -> list[Path]:
     return lista
 
 
-def _olvidar_modulos():
-    """Si una version fallo, quitamos sus modulos para que la siguiente cargue limpia."""
-    for nombre in list(sys.modules):
-        if nombre.split(".")[0] in NUESTROS:
+def _olvidar_modulos(carpeta: Path):
+    """Si una version fallo, quitamos TODOS los modulos que se cargaron desde su carpeta
+    (los tuyos y yt-dlp) para que la siguiente version cargue limpia."""
+    raiz = str(carpeta.resolve())
+    for nombre, modulo in list(sys.modules.items()):
+        archivo = getattr(modulo, "__file__", None) or ""
+        if archivo and os.path.abspath(archivo).startswith(raiz):
             del sys.modules[nombre]
 
 
@@ -140,7 +141,7 @@ def main():
                     pass
             if str(carpeta) in sys.path:
                 sys.path.remove(str(carpeta))
-            _olvidar_modulos()
+            _olvidar_modulos(carpeta)
     # ninguna version pudo abrir: dejar el error donde el usuario pueda mandarlo
     reporte = carpeta_datos() / "error_al_abrir.txt"
     try:

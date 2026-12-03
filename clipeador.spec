@@ -7,10 +7,12 @@
 # OJO: cambiar este archivo cambia la huella del motor (actualizacion completa).
 
 import sys
+from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
-PROPIOS = {"app", "motor", "render", "editor", "gpu", "actualizador", "tema", "ayuda",
-           "ayuda_ui", "clipeador", "lanzador"}
+# TUS modulos = todos los .py de la carpeta del proyecto. Se detectan solos: si agregas
+# un archivo nuevo (ej. publicar.py) NO hace falta tocar esta receta (ni el motor).
+PROPIOS = {p.stem for p in Path(SPECPATH).glob("*.py")}
 
 datos, binarios, ocultos = [], [], []
 

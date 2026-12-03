@@ -155,6 +155,51 @@ OPCIONES = {
                  "Sistema → Notificaciones</b>, que estén activadas y que el modo "
                  "<b>No molestar</b> esté apagado.",
     },
+    "publicar": {
+        "titulo": "Publicar en YouTube y TikTok",
+        "corto": "Prepara título, texto y hashtags, y te guía para subir el clip.",
+        "largo": "La app no sube los videos sola porque YouTube y TikTok exigen auditar las "
+                 "apps que suben videos; sin eso, los videos quedan <b>privados</b>. Así, "
+                 "en cambio, tus videos salen <b>públicos y monetizables</b>:<br><br>"
+                 "1. <b>Abrir</b> la página oficial de subida.<br>"
+                 "2. <b>Arrastrar</b> el video desde aquí hasta la página.<br>"
+                 "3. <b>Copiar</b> el título y el texto (ya con hashtags) y pegarlos.<br>"
+                 "4. <b>Marcar como publicado</b> para llevar el control.",
+    },
+    "pub_titulo": {
+        "titulo": "Título",
+        "corto": "Lo primero que ve la gente: que enganche.",
+        "largo": "Sale de la frase con más emoción de tu clip. Usa <b>Otra idea</b> para ver "
+                 "otras opciones.<br><br>• Corto y directo: se lee en el feed en 1 segundo.<br>"
+                 "• En YouTube el límite es de 100 caracteres.<br>"
+                 "• Las groserías en el título <b>limitan los anuncios</b> en YouTube: por eso "
+                 "la censura viene activada ahí.",
+    },
+    "pub_descripcion": {
+        "titulo": "Descripción",
+        "corto": "Texto debajo del video en YouTube.",
+        "largo": "Una o dos frases de lo que pasa, tu <b>pie</b> (tus redes) y los hashtags al "
+                 "final. El pie se guarda y se pone en todos tus videos.",
+    },
+    "pub_hashtags": {
+        "titulo": "Hashtags",
+        "corto": "Pocos y relevantes: ayudan a que el video llegue a quien le interesa.",
+        "largo": "La app mezcla: el <b>juego</b> (#minecraft), el <b>tipo de momento</b> "
+                 "(#humor, #tutorial), uno de <b>alcance</b> (#parati), uno <b>regional</b> "
+                 "(#mexico) y <b>tu hashtag</b>.<br><br>"
+                 "• <b>YouTube:</b> solo muestra 3 junto al título; más de 60 hace que ignore todos.<br>"
+                 "• <b>TikTok:</b> con 3 a 5 basta.<br>"
+                 "• <b>No uses tendencias que no tengan que ver</b> con tu video: el algoritmo lo "
+                 "nota y te muestra a menos gente.<br><br>"
+                 "Clic en un hashtag para ponerlo o quitarlo. Para ver lo que está en tendencia "
+                 "hoy, usa <b>Ver tendencias de hoy en TikTok</b>.",
+    },
+    "pub_propio": {
+        "titulo": "Tu hashtag",
+        "corto": "Un hashtag tuyo (de tu canal) que va en todos tus videos.",
+        "largo": "Por ejemplo <b>#saulplay</b>. Con el tiempo, la gente que lo toque verá todos "
+                 "tus clips juntos. Se guarda para la próxima vez.",
+    },
     # --- editor ---
     "ed_subtitulos": {
         "titulo": "Subtítulos",

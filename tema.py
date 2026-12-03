@@ -181,6 +181,22 @@ QMenu::item {{ padding: 7px 14px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {c['acento_suave']}; }}
 QMenu::separator {{ height: 1px; background: {c['borde']}; margin: 4px 8px; }}
 
+/* --- publicar --- */
+QPushButton#chip {{ background: {c['superficie2']}; border: 1px solid {c['borde']};
+    border-radius: 13px; padding: 4px 11px; font-size: 12px; color: {c['texto2']}; }}
+QPushButton#chip:hover {{ border-color: {c['borde_fuerte']}; }}
+QPushButton#chip:checked {{ background: {c['acento_suave']}; border-color: {c['acento']};
+    color: {c['acento']}; font-weight: 600; }}
+QFrame#arrastrar {{ background: {c['superficie2']}; border: 1.5px dashed {c['acento']};
+    border-radius: 10px; }}
+QFrame#arrastrar:hover {{ background: {c['acento_suave']}; }}
+QLabel#seccion_chica {{ font-weight: 600; }}
+QLabel#previa {{ background: {c['superficie2']}; border: 1px solid {c['borde']};
+    border-radius: 8px; padding: 8px 10px; color: {c['texto2']}; font-size: 12px; }}
+QListWidget#lista_publicar::item {{ padding: 6px; border-radius: 8px; margin: 2px 0; }}
+QListWidget#lista_publicar::item:selected {{ background: {c['acento_suave']}; color: {c['texto']}; }}
+QListWidget#lista_publicar::item:hover:!selected {{ background: {c['elevado']}; }}
+
 /* --- ayuda --- */
 QFrame#burbuja {{ background: {c['superficie']}; border: 1px solid {c['borde_fuerte']};
     border-radius: 12px; }}

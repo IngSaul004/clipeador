@@ -19,8 +19,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime_id import RAIZ, huella  # noqa: E402
 
-MODULOS = ["app.py", "motor.py", "render.py", "editor.py", "gpu.py", "actualizador.py",
-           "tema.py", "ayuda.py", "ayuda_ui.py"]
+# todos los .py del proyecto, menos el lanzador (va dentro del .exe) y la version de terminal
+NO_VAN = {"lanzador.py", "clipeador.py"}
+MODULOS = sorted(p.name for p in RAIZ.glob("*.py") if p.name not in NO_VAN)
 
 
 def version_app() -> str:

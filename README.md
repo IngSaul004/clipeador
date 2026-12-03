@@ -29,6 +29,19 @@ Ve a **[Releases](../../releases)** y elige una opción:
 
 > La primera vez que generes clips se descarga el modelo de IA (~500 MB con `small`). Después ya no.
 
+## Publicar en YouTube y TikTok
+
+El botón **Publicar** prepara título, descripción y hashtags, y te guía en 4 pasos: abrir la
+página oficial, arrastrar el video, pegar los textos y marcarlo como publicado.
+
+¿Por qué no sube los videos sola? YouTube y TikTok exigen **auditar** las apps que suben
+videos por su API; sin auditoría, los videos quedan **privados** (y en YouTube no se pueden
+volver públicos). Subiendo desde la página oficial, tus videos salen públicos y monetizables.
+
+Los hashtags sugeridos están en `recursos/hashtags.json` (viajan en las actualizaciones
+pequeñas). Regla de oro: **pocos y relevantes**; los de moda que no tienen que ver con tu
+video bajan el alcance.
+
 ## Separar tu voz del audio del juego (OBS)
 
 Si el audio del juego y tu voz van mezclados, Whisper transcribe también al juego. La solución
@@ -88,6 +101,8 @@ Clipeador.exe          ← lanzador.py compilado
   instalado. Si una versión falla al arrancar, la marca como mala y abre la anterior.
 - El **actualizador** busca en el Release un `Clipeador-codigo-vX-rt<huella>.zip`. Si la huella
   coincide con la de tu motor, baja solo ese zip (~3 MB). Si no, baja el paquete completo.
+- Tus módulos se detectan solos (todos los `.py` del proyecto): un archivo nuevo viaja en la
+  capa de código sin tocar el motor.
 - La huella (`herramientas/runtime_id.py`) se calcula con `requirements-motor.txt`,
   `clipeador.spec`, `lanzador.py` y la versión de Python. **Si cambias alguno, la siguiente
   versión será una actualización completa.**
@@ -99,6 +114,8 @@ app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor 
 editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
 actualizador.py → revisa GitHub Releases; actualización de código (pequeña) o completa.
 gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
+publicar.py     → títulos, hashtags y textos para YouTube/TikTok (lógica).
+publicar_ui.py  → la ventana "Publicar" (pasos, arrastrar video, copiar textos).
 tema.py         → tema claro/oscuro (sigue a Windows), hoja de estilos e iconos SVG.
 ayuda.py        → TODOS los textos de ayuda (burbujas "?", guía y bienvenida) en un solo lugar.
 ayuda_ui.py     → las piezas visuales de la ayuda: botón "?", burbuja, pasos, bienvenida y guía.

@@ -1,12 +1,14 @@
-## Clipeador v1.7.0
+## Clipeador v1.8.0
 
-### ⚡ Actualizaciones mucho más ligeras
-- A partir de esta versión, las actualizaciones normales **solo descargan los cambios: unos 3 MB** en lugar de toda la app (~160-240 MB).
-- La app quedó dividida en dos partes:
-  - **Motor** (Python, Qt, Whisper, OpenCV…): pesado y casi nunca cambia.
-  - **Código** (la app en sí + el descargador yt-dlp): ligero y se actualiza seguido.
-- Solo cuando cambie el motor se descargará el paquete completo, y la app te dirá el tamaño antes de bajarlo.
-- **El descargador de YouTube/Twitch/Kick (yt-dlp) ahora se actualiza con la app**: los arreglos cuando esos sitios cambian llegan en una descarga pequeña.
-- **Red de seguridad:** si una actualización fallara al abrir, la app vuelve sola a la versión anterior.
+### 📤 Asistente de publicación (YouTube Shorts y TikTok)
+- Nuevo botón **Publicar** junto a *Editar clip*.
+- **Títulos sugeridos** a partir de la frase con más emoción de tu clip. Con *Otra idea* ves más opciones.
+- **Hashtags inteligentes:** detecta el juego (Minecraft, Fortnite, GTA…) y el tipo de momento (humor, tutorial, servidores) y arma una mezcla que funciona: juego + nicho + tema + alcance (#parati) + regional (#mexico) + **tu propio hashtag**.
+- Respeta las reglas de cada red: en YouTube, pocos hashtags y título de máximo 100 caracteres.
+- **Censura automática de groserías en el título de YouTube** (recomendado para monetizar). En TikTok es opcional.
+- **Publica en 4 pasos:** abrir la página oficial → **arrastrar el video** directo al navegador → copiar título/texto → marcar como publicado.
+- Lleva el control de qué clip ya subiste a cada red.
+- Botón **Ver tendencias de hoy en TikTok** (TikTok Creative Center).
+- Tu hashtag y tu "pie" de descripción (tus redes) se guardan para todos los videos.
 
-> Esta actualización todavía es completa (es la que trae el sistema nuevo). Las siguientes ya serán pequeñas.
+> Esta actualización es **completa** (una sola vez): ajusté el motor para que los archivos nuevos de la app viajen siempre en las actualizaciones pequeñas.
