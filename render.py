@@ -94,6 +94,123 @@ def dimensiones(video) -> tuple[int, int]:
     return w, h
 
 
+def fps_video(video) -> float:
+    import cv2
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    cap.release()
+    return fps
+
+
+def duracion_video(video) -> float:
+    import cv2
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    cuadros = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+    cap.release()
+    return cuadros / fps if cuadros else 0.0
+
+
+def fps_salida(fps_origen: float) -> int:
+    """Mismo frame rate que el directo (lo que pide YouTube), redondeado a uno estandar y
+    con tope de 60 (el maximo de TikTok)."""
+    for estandar in (24, 25, 30, 48, 50, 60):
+        if abs(fps_origen - estandar) < 1.5:
+            return estandar
+    return 60 if fps_origen > 45 else 30
+
+
+_NVENC = None   # None = sin probar todavia; True/False = resultado de la prueba
+
+
+def usar_nvenc() -> bool:
+    """¿Se puede codificar con la tarjeta NVIDIA (NVENC)? Se prueba UNA vez con un video
+    diminuto: si falla (driver viejo, sin NVIDIA...), se usa el codificador normal (x264)."""
+    global _NVENC
+    if _NVENC is None:
+        _NVENC = False
+        try:
+            import gpu
+            if gpu.info_gpu():
+                ejecutar_ffmpeg(["-f", "lavfi", "-i", "color=black:s=256x256:d=0.2", "-c:v",
+                                 "h264_nvenc", "-f", "null", "-"])
+                _NVENC = True
+        except Exception:
+            _NVENC = False
+    return _NVENC
+
+
+def parametros_exportacion(fps: int, nvenc: bool = False) -> list[str]:
+    """
+    Configuracion recomendada por YouTube para subir video (y compatible con TikTok):
+      - H.264 High Profile, 4:2:0, CABAC, 2 cuadros B, GOP cerrado de la mitad del fps
+      - bitrate variable: 8 Mbps a 24-30 fps, 12 Mbps a 48-60 fps (1080p)
+      - AAC-LC estereo 48 kHz a 384 kbps
+      - moov atom al inicio (Fast Start): empieza a reproducirse antes de bajar todo
+    """
+    maximo = 12 if fps > 30 else 8
+    gop = max(fps // 2, 1)
+    if nvenc:   # tarjeta NVIDIA: mismo resultado, varias veces mas rapido
+        video = ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19",
+                 "-b:v", "0", "-maxrate", f"{maximo}M", "-bufsize", f"{maximo * 2}M",
+                 "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(gop), "-bf", "2",
+                 "-spatial-aq", "1", "-strict_gop", "1"]
+    else:
+        video = ["-c:v", "libx264", "-profile:v", "high", "-level:v", "4.2", "-pix_fmt", "yuv420p",
+                 "-preset", "medium", "-crf", "18", "-maxrate", f"{maximo}M",
+                 "-bufsize", f"{maximo * 2}M", "-g", str(gop), "-bf", "2",
+                 "-x264-params", "open-gop=0"]
+    return [
+        *video,
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2",
+        "-movflags", "+faststart",
+    ]
+
+
+# Volumen parejo con el resto de videos de la plataforma (YouTube/TikTok normalizan a ~-14 LUFS)
+NIVELAR = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
+
+
+def filtro_audio(tiene_voz: bool, pista: int, musica: dict | None, duracion: float) -> str | None:
+    """Arma el filtro de audio: voz (pista del clip) + musica opcional, nivelado.
+    La musica es la entrada 1 y se repite si es mas corta que el clip."""
+    voz = f"[0:a:{pista}]aresample=48000,aformat=channel_layouts=stereo"
+    if not musica:
+        return f"{voz},{NIVELAR}[aout]" if tiene_voz else None
+    vol = float(musica.get("volumen", 0.18))
+    fuera = max(duracion - 1.5, 0)
+    mus = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.3f},"
+           f"afade=t=in:st=0:d=1,afade=t=out:st={fuera:.2f}:d=1.5")
+    if not tiene_voz:
+        return f"{mus},{NIVELAR}[aout]"
+    if musica.get("ducking", True):
+        # "ducking": la musica baja sola cuando hablas (la voz controla el compresor)
+        return (f"{voz},asplit=2[v1][v2];{mus}[m0];"
+                f"[m0][v2]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[m1];"
+                f"[v1][m1]amix=inputs=2:duration=first:normalize=0,{NIVELAR}[aout]")
+    return (f"{voz}[v1];{mus}[m1];"
+            f"[v1][m1]amix=inputs=2:duration=first:normalize=0,{NIVELAR}[aout]")
+
+
+def _entradas(video, inicio, duracion, musica, carpeta: Path) -> list[str]:
+    args = ["-ss", f"{inicio:.2f}", "-t", f"{duracion:.2f}", "-i", str(video)]
+    if musica:
+        ruta = Path(musica["archivo"])
+        if not ruta.is_absolute():
+            ruta = carpeta / ruta
+        if not ruta.exists():
+            raise ErrorRender(f"No encuentro la música del clip:\n{ruta}")
+        args += ["-stream_loop", "-1", "-ss", f"{float(musica.get('inicio', 0)):.2f}",
+                 "-i", str(ruta)]
+    return args
+
+
+def _tiene_audio(video) -> bool:
+    from motor import pistas_audio
+    return bool(pistas_audio(video))
+
+
 def _par(x):
     return int(round(x / 2)) * 2
 
@@ -244,6 +361,30 @@ def dividir_subtitulos(transcripcion, inicio, fin, palabras_por_linea=3):
     return subs
 
 
+def ajustar_subtitulos(subs, viejo_ini, viejo_fin, nuevo_ini, nuevo_fin,
+                       transcripcion=None, palabras_por_linea=3):
+    """
+    Al recortar un clip, sus subtitulos (tiempos RELATIVOS al inicio) se desplazan.
+      - Los que quedan dentro del nuevo rango se conservan (con tus ediciones de texto).
+      - Si el clip se ALARGA, la parte nueva toma subtitulos de la transcripcion.
+    """
+    delta = nuevo_ini - viejo_ini
+    dur = nuevo_fin - nuevo_ini
+    resultado = []
+    for s in subs:
+        i, f = s["i"] - delta, s["f"] - delta
+        if f <= 0 or i >= dur:
+            continue                              # quedo fuera del recorte
+        resultado.append({"i": round(max(i, 0), 2), "f": round(min(f, dur), 2), "t": s["t"]})
+    if transcripcion:
+        viejo_desde, viejo_hasta = viejo_ini - nuevo_ini, viejo_fin - nuevo_ini
+        for s in dividir_subtitulos(transcripcion, nuevo_ini, nuevo_fin, palabras_por_linea):
+            centro = (s["i"] + s["f"]) / 2
+            if not (viejo_desde <= centro <= viejo_hasta):   # solo lo que NO estaba antes
+                resultado.append(s)
+    return sorted(resultado, key=lambda s: s["i"])
+
+
 def _color_ass(hex_color):
     h = hex_color.lstrip("#")
     r, g, b = h[0:2], h[2:4], h[4:6]
@@ -346,41 +487,66 @@ def preparar_fuente(estilo: dict, carpeta: Path) -> str | None:
 # ---------------------------------------------------------------------------
 # Renderizar
 # ---------------------------------------------------------------------------
-def _filtro_completo(diseno, W, H, ass: Path | None, fuentes: str | None):
+def _filtro_completo(diseno, W, H, ass: Path | None, fuentes: str | None, fps: int | None = None):
     filtro, ancho, alto = construir_filtro(diseno, W, H)
     if ass:
         filtro += f",subtitles={ass.name}" + (f":fontsdir={fuentes}" if fuentes else "")
+    if fps:
+        filtro += f",fps={fps}"                 # frame rate constante (lo piden ambas redes)
     return filtro + "[vout]", ancho, alto   # etiqueta para elegir el video con -map
 
 
 def renderizar_clip(video, inicio, fin, salida: Path, diseno, subs, estilo, dims=None,
-                    pista_audio=0):
-    """Crea el clip final. Escribe primero a un archivo temporal y luego lo reemplaza,
-    asi nunca queda un clip a medias si algo falla."""
+                    pista_audio=0, musica: dict | None = None):
+    """Crea el clip final con la configuracion optima para YouTube Shorts y TikTok.
+    Escribe primero a un archivo temporal y luego lo reemplaza: nunca queda un clip a medias."""
     W, H = dims or dimensiones(video)
     carpeta = salida.parent
+    duracion = fin - inicio
+    fps = fps_salida(fps_video(video))
     _, ancho, alto = construir_filtro(diseno, W, H)
     ass = None
     if subs:
         ass = carpeta / (salida.stem + ".ass")
         escribir_ass(subs, estilo, ancho, alto, ass)
     fuentes = preparar_fuente(estilo, carpeta) if subs else None
-    filtro, _, _ = _filtro_completo(diseno, W, H, ass, fuentes)
+    filtro_v, _, _ = _filtro_completo(diseno, W, H, ass, fuentes, fps)
+    filtro_a = filtro_audio(_tiene_audio(video), pista_audio, musica, duracion)
+    filtro = filtro_v + (";" + filtro_a if filtro_a else "")
     temporal = salida.with_name(salida.stem + ".tmp.mp4")
-    try:
-        ejecutar_ffmpeg(["-ss", f"{inicio:.2f}", "-i", str(video), "-t", f"{fin - inicio:.2f}",
+
+    def codificar(nvenc):
+        ejecutar_ffmpeg([*_entradas(video, inicio, duracion, musica, carpeta),
                          "-filter_complex", filtro,
-                         # video procesado + la pista de audio COMPLETA (juego + voz) en el clip
-                         "-map", "[vout]", "-map", f"0:a:{pista_audio}?",
-                         "-c:v", "libx264", "-preset", "veryfast",
-                         "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
-                         "-movflags", "+faststart", temporal.name], cwd=carpeta)
+                         "-map", "[vout]", *(["-map", "[aout]"] if filtro_a else []),
+                         *parametros_exportacion(fps, nvenc), "-t", f"{duracion:.2f}",
+                         temporal.name], cwd=carpeta)
+    try:
+        try:
+            codificar(usar_nvenc())
+        except ErrorRender:
+            global _NVENC
+            if not _NVENC:
+                raise
+            _NVENC = False          # la GPU fallo a medio camino: repetir con el procesador
+            codificar(False)
         os.replace(temporal, salida)
     finally:
         temporal.unlink(missing_ok=True)
         if ass:
             ass.unlink(missing_ok=True)
     miniatura(salida)
+
+
+def prueba_audio(video, inicio, duracion, salida: Path, pista_audio=0, musica=None):
+    """Solo el audio (voz + musica) de unos segundos, para escucharlo en el editor."""
+    filtro_a = filtro_audio(_tiene_audio(video), pista_audio, musica, duracion)
+    if not filtro_a:
+        raise ErrorRender("Este clip no tiene audio.")
+    ejecutar_ffmpeg([*_entradas(video, inicio, duracion, musica, salida.parent),
+                     "-filter_complex", filtro_a, "-map", "[aout]", "-vn",
+                     "-c:a", "aac", "-b:a", "192k", "-t", f"{duracion:.2f}", salida.name],
+                    cwd=salida.parent)
 
 
 def miniatura(clip: Path):
@@ -440,4 +606,24 @@ def rerenderizar(carpeta: Path, datos: dict, indices, progreso=None):
         estilo, diseno = config_clip(datos, clip)
         renderizar_clip(video, clip["inicio_s"], clip["fin_s"], carpeta / clip["archivo"],
                         diseno, clip.get("subtitulos", []), estilo, dims,
-                        pista_audio=datos.get("pista_clip", 0))
+                        pista_audio=datos.get("pista_clip", 0), musica=clip.get("musica"))
+
+
+def version_sin_musica(carpeta: Path, datos: dict, indice: int) -> Path:
+    """Copia del clip SIN musica (por ejemplo para TikTok, donde conviene usar sus sonidos).
+    Se crea solo si hace falta y se reutiliza si el clip no cambio."""
+    clip = datos["clips"][indice]
+    original = carpeta / clip["archivo"]
+    if not clip.get("musica"):
+        return original
+    destino = original.with_name(original.stem + "_sin_musica.mp4")
+    if destino.exists() and destino.stat().st_mtime >= original.stat().st_mtime:
+        return destino
+    video = Path(datos["video"])
+    estilo, diseno = config_clip(datos, clip)
+    dims = (datos["ancho"], datos["alto"]) if datos.get("ancho") else None
+    renderizar_clip(video, clip["inicio_s"], clip["fin_s"], destino, diseno,
+                    clip.get("subtitulos", []), estilo, dims,
+                    pista_audio=datos.get("pista_clip", 0), musica=None)
+    destino.with_suffix(".jpg").unlink(missing_ok=True)
+    return destino

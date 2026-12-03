@@ -195,16 +195,20 @@ def texto_base(clip, censurar=False) -> str:
     return render.censurar(texto) if censurar else texto
 
 
-def componer(plataforma, titulo, cuerpo, hashtags, pie="") -> dict:
-    """Lo que se copia y pega en cada red."""
+def componer(plataforma, titulo, cuerpo, hashtags, pie="", musica=None, sin_musica=False) -> dict:
+    """Lo que se copia y pega en cada red. Si el clip lleva musica con licencia CC, el
+    credito se agrega solo (en CC BY es OBLIGATORIO)."""
+    import musica as M
     tags = " ".join(hashtags)
+    credito = "" if sin_musica else M.credito(musica)
     if plataforma == "youtube":
-        partes = [cuerpo.strip(), pie.strip(), tags]
+        partes = [cuerpo.strip(), credito, pie.strip(), tags]
         return {"titulo": titulo.strip(),
                 "texto": "\n\n".join(p for p in partes if p)}
     # TikTok no tiene titulo aparte: todo va en el texto del video
     partes = [titulo.strip() if titulo else cuerpo.strip(), tags]
-    return {"titulo": "", "texto": " ".join(p for p in partes if p)}
+    texto = " ".join(p for p in partes if p)
+    return {"titulo": "", "texto": texto + (f"\n\n{credito}" if credito else "")}
 
 
 # ---------------------------------------------------------------------------

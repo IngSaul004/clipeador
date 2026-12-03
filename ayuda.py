@@ -227,6 +227,40 @@ OPCIONES = {
                  "su tamaño.<br><br>Incluye toda tu cámara pero nada del juego, así no se "
                  "repite el juego arriba y abajo.",
     },
+    "ed_recorte": {
+        "titulo": "Recortar el clip",
+        "corto": "Mueve dónde empieza y dónde termina el clip.",
+        "largo": "• <b>Empieza</b> / <b>Termina</b>: segundos del directo original. Puedes "
+                 "<b>acortar</b> el clip o <b>alargarlo</b> (por ejemplo, para incluir el remate "
+                 "de un chiste).<br>"
+                 "• Los subtítulos se recalculan solos con lo que ya transcribió la IA.<br>"
+                 "• Mínimo 3 s. Para Shorts y TikTok lo ideal son <b>20-35 s</b>; YouTube Shorts "
+                 "acepta hasta 3 minutos.<br>"
+                 "• El tramo nuevo se marca como usado, así \"Generar más\" no lo repite.",
+    },
+    "ed_musica": {
+        "titulo": "Música de fondo",
+        "corto": "Agrega una canción libre de derechos debajo de tu voz.",
+        "largo": "• <b>Buscar música libre</b>: canciones con licencia Creative Commons que se "
+                 "pueden usar gratis (la app agrega el crédito al publicar).<br>"
+                 "• <b>Biblioteca de YouTube</b>: descarga ahí la canción y luego elígela con "
+                 "<b>Desde mi PC</b>. Solo vale para <b>YouTube</b>.<br>"
+                 "• <b>Volumen</b>: 10-20 % es lo normal; la música no debe tapar tu voz.<br>"
+                 "• <b>Bajar cuando hablas</b> (ducking): la música baja sola mientras hablas.<br>"
+                 "• <b>Escuchar prueba</b>: oye 10 s de la mezcla antes de guardar.",
+    },
+    "musica_licencias": {
+        "titulo": "¿Puedo usar esta música?",
+        "corto": "Solo se muestran canciones que puedes usar en YouTube y TikTok.",
+        "largo": "La búsqueda usa <b>Openverse</b> y solo muestra 3 licencias seguras:<br>"
+                 "• <b>CC0</b> y <b>Dominio público</b>: úsala como quieras.<br>"
+                 "• <b>CC BY</b>: gratis, pero <b>debes dar crédito</b> al autor. La app lo "
+                 "agrega solo en la descripción al publicar.<br><br>"
+                 "Se ocultan las licencias <b>NC</b> (no comercial: tu canal monetizado lo es), "
+                 "<b>ND</b> y <b>SA</b>.<br><br>Aun así, revisa la página de la canción: si "
+                 "algo no cuadra, elige otra. En TikTok, lo mejor para el alcance es usar "
+                 "un <b>sonido de TikTok</b> desde la app.",
+    },
 }
 
 # Descripcion que aparece DEBAJO del combo segun lo que este elegido
@@ -327,5 +361,25 @@ video ya no quita monetización, pero:</p>
 <li>Mejor <b>3 clips buenos</b> por directo que 15 regulares.</li>
 <li>Agrega algo tuyo (un título en pantalla, un comentario) para que no sea solo un recorte.</li>
 </ul>
+"""),
+    ("musica", "Música y derechos de autor", """
+<p>Una canción con derechos puede quitarte la <b>monetización</b> o bloquear el video. Reglas simples:</p>
+<ul>
+<li><b>Buscar música libre</b> (en el editor, pestaña Música) solo muestra CC0, dominio público y CC BY.
+Con CC BY la app pone el crédito en la descripción: <b>no lo borres</b>.</li>
+<li><b>Biblioteca de audio de YouTube</b>: gratis, pero <b>solo para YouTube</b>. Por eso en TikTok la app
+sube la versión <b>sin música</b>.</li>
+<li><b>En TikTok</b> agrega un sonido desde la propia app: además de ser legal, ayuda al alcance.</li>
+<li>Nunca uses canciones comerciales (Spotify, radio): Content ID las detecta.</li>
+</ul>
+"""),
+    ("film", "Calidad de exportación", """
+<p>Los clips se exportan con lo que <b>YouTube y TikTok recomiendan</b>, para que no los recompriman de más:</p>
+<ul>
+<li>1080×1920, H.264 High, 30 o 60 fps (según tu directo), 8-12 Mbps.</li>
+<li>Audio AAC 48 kHz estéreo, nivelado a <b>-14 LUFS</b> (el volumen que usan las plataformas).</li>
+<li>Archivo listo para empezar a reproducirse mientras sube (<i>faststart</i>).</li>
+</ul>
+<p>Con tarjeta NVIDIA activada, el video se codifica con la GPU (NVENC) y tarda mucho menos.</p>
 """),
 ]

@@ -29,6 +29,14 @@ Ve a **[Releases](../../releases)** y elige una opción:
 
 > La primera vez que generes clips se descarga el modelo de IA (~500 MB con `small`). Después ya no.
 
+## Música y calidad de exportación
+
+- **Música de fondo** (Editar clip → Música): busca canciones libres en Openverse (solo CC0, dominio
+  público y CC BY; el crédito se pone solo al publicar), o usa la Biblioteca de audio de YouTube
+  (solo válida en YouTube: para TikTok la app sube la versión sin música).
+- **Exportación**: H.264 High 1080×1920, 30/60 fps, 8-12 Mbps, AAC 48 kHz estéreo a -14 LUFS y
+  *faststart*, lo que recomiendan YouTube y TikTok. Con NVIDIA usa NVENC.
+
 ## Publicar en YouTube y TikTok
 
 El botón **Publicar** prepara título, descripción y hashtags, y te guía en 4 pasos: abrir la
@@ -111,7 +119,9 @@ Clipeador.exe          ← lanzador.py compilado
 motor.py        → QUÉ cortar: descargar, transcribir, puntuar, elegir momentos. No sabe de ventanas.
 render.py       → CÓMO se ve: detectar webcam, diseño vertical, subtítulos .ass, fuentes, ffmpeg.
 app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
-editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
+editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara, recorte, música).
+musica.py       → búsqueda de música libre (Openverse), licencias y créditos.
+musica_ui.py    → la ventana "Música libre para monetizar" (buscar, escuchar, descargar).
 actualizador.py → revisa GitHub Releases; actualización de código (pequeña) o completa.
 gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
 publicar.py     → títulos, hashtags y textos para YouTube/TikTok (lógica).

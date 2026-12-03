@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFra
 
 import ayuda_ui
 import motor
+import musica as M
+import render
 import publicar as P
 import tema
 
@@ -139,6 +141,8 @@ class ArrastraVideo(QFrame):
         self.ruta = ruta
         self.archivo.setText(ruta.name)
         mini = ruta.with_suffix(".jpg")
+        if not mini.exists():   # la version sin musica usa la miniatura del clip original
+            mini = ruta.with_name(ruta.stem.replace("_sin_musica", "") + ".jpg")
         self.mini.setPixmap(QPixmap(str(mini)) if mini.exists() else QPixmap())
 
     def mousePressEvent(self, e):
@@ -249,6 +253,14 @@ class PanelRed(QWidget):
         self.previa.setMaximumHeight(96)
         v.addWidget(self.previa)
 
+        # --- musica: en TikTok conviene la version sin musica (y es obligatoria si es de YouTube) ---
+        self.sin_musica = QCheckBox("Usar la versión SIN música (agrega un sonido de TikTok)")
+        self.sin_musica.setToolTip("Los sonidos de TikTok ayudan al alcance. Y la música de la\n"
+                                   "Biblioteca de YouTube solo se puede usar en YouTube.")
+        self.sin_musica.toggled.connect(self._sin_musica_cambio)
+        self.sin_musica.hide()
+        v.addWidget(self.sin_musica)
+
         # --- pasos ---
         v.addSpacing(4)
         v.addWidget(_etiqueta("PUBLÍCALO EN 4 PASOS", "subseccion"))
@@ -297,7 +309,18 @@ class PanelRed(QWidget):
         elegidos = guardado.get("hashtags") or P.sugerir_hashtags(
             self.p, juego, tema_clip, self.d.propio.text())
         self._poner_chips(P.hashtags_disponibles(juego), elegidos)
-        self.arrastrar.poner(ruta_video)
+        self.ruta_video = ruta_video
+        self.musica = clip.get("musica")
+        tiene = bool(self.musica) and self.p == "tiktok"
+        self.sin_musica.setVisible(tiene)
+        if tiene:
+            obligatoria = M.solo_youtube(self.musica)
+            self.sin_musica.setChecked(obligatoria or guardado.get("sin_musica", True))
+            self.sin_musica.setEnabled(not obligatoria)
+            if obligatoria:
+                self.sin_musica.setText("Se usa la versión SIN música (la canción es de la "
+                                        "Biblioteca de YouTube)")
+        self._actualizar_video()
         self.b_publicado.blockSignals(True)
         self.b_publicado.setChecked(bool(guardado.get("publicado")))
         self.b_publicado.blockSignals(False)
@@ -372,9 +395,60 @@ class PanelRed(QWidget):
             self.cuerpo.setPlainText(censurar(self.cuerpo.toPlainText()))
         self._cambio()
 
+    def _usa_sin_musica(self):
+        return self.p == "tiktok" and bool(self.musica) and self.sin_musica.isChecked()
+
+    def _sin_musica_cambio(self):
+        if self._cargando:
+            return
+        P.estado(self.clip, self.p)["sin_musica"] = self.sin_musica.isChecked()
+        self._actualizar_video()
+        self._cambio()
+
+    def _actualizar_video(self):
+        """El recuadro de arrastrar apunta al clip con musica o a su version sin musica.
+        La version sin musica se crea en segundo plano la primera vez (tarda unos segundos)."""
+        if not self._usa_sin_musica():
+            self.arrastrar.poner(self.ruta_video)
+            self.arrastrar.setEnabled(True)
+            return
+        indice = self.d.datos["clips"].index(self.clip)
+        destino = self.ruta_video.with_name(self.ruta_video.stem + "_sin_musica.mp4")
+        if destino.exists() and destino.stat().st_mtime >= self.ruta_video.stat().st_mtime:
+            self.arrastrar.poner(destino)
+            self.arrastrar.setEnabled(True)
+            return
+        self.arrastrar.setEnabled(False)
+        self.arrastrar.lbl.setText("Preparando versión sin música...")
+        import threading
+        estado = {"listo": None, "error": None}
+
+        def trabajo():
+            try:
+                estado["listo"] = render.version_sin_musica(self.d.carpeta, self.d.datos, indice)
+            except Exception as e:
+                estado["error"] = str(e)
+        threading.Thread(target=trabajo, daemon=True).start()
+        revisar = QTimer(self)
+        revisar.setInterval(300)
+
+        def ver():
+            if estado["listo"] or estado["error"]:
+                revisar.stop()
+                self.arrastrar.lbl.setText("2. Arrastra este video a la página")
+                if estado["listo"] and self._usa_sin_musica():
+                    self.arrastrar.poner(estado["listo"])
+                    self.arrastrar.setEnabled(True)
+                elif estado["error"]:
+                    self.lbl_copiado.setText("No se pudo crear la versión sin música: "
+                                             + estado["error"][:120])
+        revisar.timeout.connect(ver)
+        revisar.start()
+
     def final(self) -> dict:
         return P.componer(self.p, self.titulo.text(), self.cuerpo.toPlainText(), self.hashtags(),
-                          self.d.pie.text() if self.p == "youtube" else "")
+                          self.d.pie.text() if self.p == "youtube" else "",
+                          musica=self.musica, sin_musica=self._usa_sin_musica())
 
     def _cambio(self, *_):
         if self._cargando:

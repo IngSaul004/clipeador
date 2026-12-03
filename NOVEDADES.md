@@ -1,3 +1,23 @@
+## Clipeador v1.9.0
+
+### ✂️ Recortar el clip en el editor
+- Nueva pestaña **Recorte**: mueve dónde empieza y termina el clip (acortar **o alargar**), con botones de ±1 s y ±5 s.
+- Los **subtítulos se recalculan solos** con la transcripción, y el tramo nuevo se marca como usado para que *Generar más* no lo repita.
+
+### 🎵 Música de fondo libre de derechos
+- Nueva pestaña **Música**: busca canciones gratis para monetizar (Openverse: Jamendo, Freesound, Wikimedia) por estado de ánimo (épica, divertida, gaming, lo-fi…), escúchalas y agrégalas.
+- Solo muestra licencias seguras: **CC0, dominio público y CC BY**. El **crédito del autor se agrega solo** a la descripción al publicar.
+- También puedes usar canciones de la **Biblioteca de audio de YouTube** o tuyas (*Desde mi PC*).
+- **La música baja sola cuando hablas** (ducking), volumen ajustable y *Escuchar cómo queda* antes de renderizar.
+- En TikTok, el asistente sube la **versión sin música** (para que pongas un sonido de TikTok; obligatorio si la canción es de la biblioteca de YouTube).
+
+### 📐 Exportación con la calidad que piden YouTube y TikTok
+- H.264 High, 1080×1920, 30/60 fps según tu directo, 8-12 Mbps, GOP cerrado, color BT.709 y *faststart*.
+- Audio AAC 48 kHz estéreo nivelado a **-14 LUFS** (el volumen de las plataformas: ni muy bajo ni saturado).
+- Con NVIDIA activada se codifica con la **GPU (NVENC)**, mucho más rápido; si falla, vuelve solo al modo normal.
+
+> Actualización **pequeña** (solo código).
+
 ## Clipeador v1.8.0
 
 ### 📤 Asistente de publicación (YouTube Shorts y TikTok)

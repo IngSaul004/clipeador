@@ -172,6 +172,7 @@ class Trabajador(QObject):
             for c in clips:
                 (carpeta / c["archivo"]).unlink(missing_ok=True)
                 (carpeta / c["archivo"]).with_suffix(".jpg").unlink(missing_ok=True)
+                (carpeta / c["archivo"].replace(".mp4", "_sin_musica.mp4")).unlink(missing_ok=True)
             datos["usados"], datos["clips"] = usados, []
             motor.guardar_proyecto(carpeta, datos)
             self._cambiar_proyecto(self.historial.currentIndex())
@@ -1266,6 +1267,7 @@ class Ventana(QMainWindow):
             for c in clips:
                 (carpeta / c["archivo"]).unlink(missing_ok=True)
                 (carpeta / c["archivo"]).with_suffix(".jpg").unlink(missing_ok=True)
+                (carpeta / c["archivo"].replace(".mp4", "_sin_musica.mp4")).unlink(missing_ok=True)
             datos["usados"], datos["clips"] = usados, []
             motor.guardar_proyecto(carpeta, datos)
             self._cambiar_proyecto(self.historial.currentIndex())
@@ -1485,8 +1487,27 @@ class Ventana(QMainWindow):
 
         r = dlg.resultado
         clips = datos["clips"]
-        clips[fila]["subtitulos"] = r["subtitulos"]
-        clips[fila]["lo_que_dices"] = " ".join(x["t"] for x in r["subtitulos"])
+        clip = clips[fila]
+        subs = r["subtitulos"]
+        # --- recorte: mover inicio/fin y ajustar los subtitulos al nuevo rango ---
+        if (r["inicio_s"], r["fin_s"]) != (clip["inicio_s"], clip["fin_s"]):
+            trans = None
+            ruta_t = Path(datos.get("transcripcion", ""))
+            if ruta_t.is_file():
+                trans = json.loads(ruta_t.read_text(encoding="utf-8"))
+            subs = render.ajustar_subtitulos(subs, clip["inicio_s"], clip["fin_s"], r["inicio_s"],
+                                             r["fin_s"], trans, r["estilo"].get("palabras", 3))
+            ini, fin = r["inicio_s"], r["fin_s"]
+            clip.update({"inicio_s": ini, "fin_s": fin, "duracion_s": round(fin - ini, 1),
+                         "inicio": f"{int(ini // 3600)}:{int(ini % 3600 // 60):02}:{int(ini % 60):02}"})
+            datos["usados"] = motor.tramos_usados(datos) + [[ini, fin]]   # no repetirlo despues
+        clip["subtitulos"] = subs
+        clip["lo_que_dices"] = " ".join(x["t"] for x in subs)
+        # --- musica (por clip) ---
+        if r["musica"]:
+            clip["musica"] = r["musica"]
+        else:
+            clip.pop("musica", None)
         if r["todos"]:
             datos["estilo"], datos["diseno"] = r["estilo"], r["diseno"]
             for c in clips:
@@ -1578,6 +1599,7 @@ class Ventana(QMainWindow):
         QApplication.processEvents()  # Windows: soltar el archivo antes de borrarlo
         clip.unlink(missing_ok=True)
         clip.with_suffix(".jpg").unlink(missing_ok=True)
+        clip.with_name(clip.stem + "_sin_musica.mp4").unlink(missing_ok=True)
         self._cambiar_proyecto(self.historial.currentIndex())
 
     def _eliminar_proyecto(self):

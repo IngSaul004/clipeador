@@ -14,14 +14,17 @@ import copy
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontDatabase, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QPainter,
+                           QPen, QPixmap)
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog,
-                               QComboBox, QDialog, QFormLayout, QHBoxLayout,
+                               QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 import ayuda_ui
+import musica as M
 import render
 
 TEMA = None   # lo asigna app.iniciar_tema() (gestor de tema claro/oscuro)
@@ -220,6 +223,8 @@ class EditorClip(QDialog):
         self.tabs.addTab(self._tab_subtitulos(), _ic("captions"), "Subtítulos")
         self.tabs.addTab(self._tab_estilo(), _ic("palette"), "Estilo")
         self.tabs.addTab(self._tab_camara(), _ic("camera"), "Cámara")
+        self.tabs.addTab(self._tab_recorte(), _ic("scissors"), "Recorte")
+        self.tabs.addTab(self._tab_musica(), _ic("musica"), "Música")
         self.tabs.currentChanged.connect(self._cambio_tab)
         der.addWidget(self.tabs, 1)
 
@@ -532,6 +537,224 @@ class EditorClip(QDialog):
         return {"modo": self.formato.currentData(), "camara": self.selector.rect_video}
 
     # -----------------------------------------------------------------------
+    # Pestana Recorte
+    # -----------------------------------------------------------------------
+    def _tab_recorte(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.addWidget(self._intro("Mueve el inicio y el final del clip: puedes acortarlo o "
+                                "alargarlo. Los subtítulos se ajustan solos.", "ed_recorte"))
+        self.dur_video = render.duracion_video(self.video) or (self.clip["fin_s"] + 600)
+        self._borde = "inicio"
+        grid = QFormLayout()
+        grid.setVerticalSpacing(14)
+        self.sp_ini, fila_ini = self._control_tiempo(self.clip["inicio_s"], "inicio")
+        self.sp_fin, fila_fin = self._control_tiempo(self.clip["fin_s"], "fin")
+        grid.addRow("Empieza en", fila_ini)
+        grid.addRow("Termina en", fila_fin)
+        v.addLayout(grid)
+        self.lbl_dur = QLabel()
+        self.lbl_dur.setObjectName("tenue")
+        self.lbl_dur.setWordWrap(True)
+        v.addWidget(self.lbl_dur)
+        b = _boton("Volver al recorte original", "rotate-ccw")
+        b.clicked.connect(lambda: (self.sp_ini.setValue(self.clip["inicio_s"]),
+                                   self.sp_fin.setValue(self.clip["fin_s"])))
+        v.addWidget(b, 0, Qt.AlignLeft)
+        v.addStretch()
+        self._rango_cambio()
+        return w
+
+    def _control_tiempo(self, valor, borde):
+        sp = QDoubleSpinBox(minimum=0, maximum=self.dur_video, decimals=1, singleStep=0.5,
+                            value=valor, suffix=" s")
+        sp.setKeyboardTracking(False)
+        lbl = QLabel(M.mmss(valor))
+        lbl.setObjectName("muy_tenue")
+        lbl.setMinimumWidth(48)
+        fila = QHBoxLayout()
+        fila.addWidget(sp)
+        fila.addSpacing(6)
+        fila.addWidget(lbl)
+        for paso in (-5, -1, 1, 5):
+            b = _boton(f"{paso:+d} s")
+            b.setFixedWidth(52)
+            b.clicked.connect(lambda _=False, x=paso, c=sp: c.setValue(c.value() + x))
+            fila.addWidget(b)
+        fila.addStretch()
+        sp.valueChanged.connect(lambda val, l=lbl, b=borde: (l.setText(M.mmss(val)),
+                                                              setattr(self, "_borde", b),
+                                                              self._rango_cambio()))
+        return sp, fila
+
+    def leer_rango(self):
+        if not hasattr(self, "sp_ini"):
+            return self.clip["inicio_s"], self.clip["fin_s"]
+        return round(self.sp_ini.value(), 2), round(self.sp_fin.value(), 2)
+
+    def _rango_cambio(self):
+        ini, fin = self.leer_rango()
+        dur = fin - ini
+        avisos = []
+        if dur < 3:
+            avisos.append("Muy corto: mínimo 3 segundos.")
+        elif dur > 180:
+            avisos.append("Más de 3 minutos: YouTube ya no lo cuenta como Short.")
+        elif dur > 60:
+            avisos.append("Más de 60 s: funciona, pero los clips cortos (20-35 s) se ven completos "
+                          "más seguido.")
+        self.lbl_dur.setText(f"Duración: {dur:.1f} s" + ("\n" + " ".join(avisos) if avisos else ""))
+        if hasattr(self, "_timer"):
+            self._timer.start()
+
+    # -----------------------------------------------------------------------
+    # Pestana Musica
+    # -----------------------------------------------------------------------
+    def _tab_musica(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.addWidget(self._intro("Música de fondo para este clip. Baja sola cuando hablas.",
+                                "ed_musica"))
+        self.musica = copy.deepcopy(self.clip.get("musica"))
+        tarjeta = QFrame()
+        tarjeta.setObjectName("chip")
+        th = QHBoxLayout(tarjeta)
+        th.setContentsMargins(12, 10, 12, 10)
+        ico = QLabel()
+        ico.setPixmap(_ic("musica", "acento", 22).pixmap(22, 22))
+        th.addWidget(ico)
+        self.lbl_musica = QLabel()
+        self.lbl_musica.setWordWrap(True)
+        self.lbl_musica.setTextFormat(Qt.RichText)
+        th.addWidget(self.lbl_musica, 1)
+        v.addWidget(tarjeta)
+
+        fila = QHBoxLayout()
+        b = _boton("Buscar música libre", "search", "secundario", "acento")
+        b.clicked.connect(self._buscar_musica)
+        fila.addWidget(b)
+        b = _boton("Desde mi PC...", "folder-open")
+        b.clicked.connect(self._musica_pc)
+        fila.addWidget(b)
+        b = _boton("Biblioteca de YouTube", "external-link")
+        b.setToolTip("Abre la Biblioteca de audio de YouTube (en YouTube Studio).\n"
+                     "Descarga la canción y luego usa 'Desde mi PC'.")
+        b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(M.URL_BIBLIOTECA_YOUTUBE)))
+        fila.addWidget(b)
+        self.btn_quitar_musica = _boton("Quitar", "volume-x")
+        self.btn_quitar_musica.setObjectName("peligro")
+        self.btn_quitar_musica.clicked.connect(lambda: self._poner_musica(None))
+        fila.addWidget(self.btn_quitar_musica)
+        fila.addStretch()
+        v.addLayout(fila)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(12)
+        m = self.musica or {}
+        self.vol_musica = QSlider(Qt.Horizontal, minimum=0, maximum=60,
+                                  value=int(float(m.get("volumen", 0.18)) * 100))
+        self.lbl_vol = QLabel()
+        fila = QHBoxLayout()
+        fila.addWidget(self.vol_musica, 1)
+        fila.addWidget(self.lbl_vol)
+        self.vol_musica.valueChanged.connect(lambda x: self.lbl_vol.setText(f"{x}%"))
+        self.lbl_vol.setText(f"{self.vol_musica.value()}%")
+        form.addRow("Volumen", fila)
+        self.ducking = QCheckBox("Bajar la música cuando hablo")
+        self.ducking.setChecked(bool(m.get("ducking", True)))
+        form.addRow("", self.ducking)
+        self.inicio_musica = QSpinBox(minimum=0, maximum=1200, value=int(m.get("inicio", 0)),
+                                      suffix=" s")
+        self.inicio_musica.setToolTip("Para saltarte la intro lenta de la canción.")
+        self.inicio_musica.setFixedWidth(110)
+        form.addRow("Empezar la canción en", self.inicio_musica)
+        v.addLayout(form)
+
+        fila = QHBoxLayout()
+        self.btn_oir = _boton("Escuchar cómo queda (10 s)", "headphones")
+        self.btn_oir.clicked.connect(self._escuchar_prueba)
+        fila.addWidget(self.btn_oir)
+        fila.addStretch()
+        v.addLayout(fila)
+        v.addStretch()
+        self.player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.player.setAudioOutput(self.audio)
+        self._poner_musica(self.musica, conservar_controles=True)
+        return w
+
+    def _poner_musica(self, m, conservar_controles=False):
+        self.musica = m
+        if not m:
+            self.lbl_musica.setText("<b>Sin música</b><br><span>Solo el audio de tu directo.</span>")
+        else:
+            extra = ""
+            if M.solo_youtube(m):
+                extra = ("<br><b>Solo para YouTube</b> (Biblioteca de audio de YouTube). Para "
+                         "TikTok se usará la versión sin música.")
+            elif M.requiere_atribucion(m):
+                extra = "<br>El crédito se agrega solo a la descripción al publicar."
+            licencia = M.texto_licencia(m) if m.get("fuente") == "openverse" else \
+                ("Biblioteca de audio de YouTube" if M.solo_youtube(m) else "Tuya / con permiso")
+            autor = f" — {m['autor']}" if m.get("autor") else ""
+            self.lbl_musica.setText(f"<b>{m['titulo']}</b>{autor}<br>{licencia}{extra}")
+        self.btn_quitar_musica.setEnabled(bool(m))
+        self.btn_oir.setEnabled(bool(m))
+
+    def _buscar_musica(self):
+        from musica_ui import BuscarMusica
+        dlg = BuscarMusica(self)
+        if dlg.exec() == QDialog.Accepted and dlg.elegida:
+            rel = M.copiar_a_proyecto(dlg.archivo, self.carpeta)
+            self._poner_musica({**dlg.elegida, "archivo": rel})
+
+    def _musica_pc(self):
+        ruta, _ = QFileDialog.getOpenFileName(
+            self, "Elige la canción", str(Path.home() / "Music"),
+            "Audio (*.mp3 *.wav *.m4a *.aac *.ogg *.flac *.opus);;Todos (*.*)")
+        if not ruta:
+            return
+        caja = QMessageBox(self)
+        caja.setWindowTitle("¿De dónde es esta canción?")
+        caja.setText("<b>¿De dónde sacaste esta canción?</b>")
+        caja.setInformativeText("La música de la Biblioteca de audio de YouTube solo se puede usar "
+                                "en YouTube: para TikTok la app usará el clip sin música.")
+        yt = caja.addButton("Biblioteca de audio de YouTube", QMessageBox.AcceptRole)
+        caja.addButton("Es mía o tengo permiso", QMessageBox.AcceptRole)
+        caja.addButton("Cancelar", QMessageBox.RejectRole)
+        caja.exec()
+        if caja.buttonRole(caja.clickedButton()) == QMessageBox.RejectRole:
+            return
+        rel = M.copiar_a_proyecto(Path(ruta), self.carpeta)
+        self._poner_musica({"titulo": Path(ruta).stem, "autor": "", "archivo": rel,
+                            "fuente": "youtube" if caja.clickedButton() is yt else "propia"})
+
+    def leer_musica(self):
+        if not self.musica:
+            return None
+        return {**self.musica, "volumen": self.vol_musica.value() / 100,
+                "ducking": self.ducking.isChecked(), "inicio": self.inicio_musica.value()}
+
+    def _escuchar_prueba(self):
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.player.stop()
+            return
+        ini, fin = self.leer_rango()
+        salida = self.carpeta / "_prueba_audio.m4a"
+        self.player.setSource(QUrl())
+        QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
+        try:
+            render.prueba_audio(self.video, ini, min(10, fin - ini), salida,
+                                self.datos.get("pista_clip", 0), self.leer_musica())
+        except render.ErrorRender as e:
+            QMessageBox.warning(self, "Música", str(e))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.player.setSource(QUrl.fromLocalFile(str(salida)))
+        self.player.play()
+
+    # -----------------------------------------------------------------------
     # Vista previa y guardar
     # -----------------------------------------------------------------------
     def actualizar_preview(self):
@@ -539,6 +762,9 @@ class EditorClip(QDialog):
         fila = self.tabla.currentRow()
         sub = subs[fila] if 0 <= fila < len(subs) else (subs[0] if subs else None)
         t = self.clip["inicio_s"] + ((sub["i"] + sub["f"]) / 2 if sub else 1)
+        if self.tabs.currentIndex() == 3:          # Recorte: mostrar el borde que estas moviendo
+            ini, fin = self.leer_rango()
+            t, sub = (ini + 0.1, None) if self._borde == "inicio" else (max(fin - 0.2, ini), None)
         ruta = self.carpeta / "_preview.jpg"
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         try:
@@ -565,11 +791,20 @@ class EditorClip(QDialog):
                                                 "Márcalo en la pestaña Cámara.")
             self.tabs.setCurrentIndex(2)
             return
+        ini, fin = self.leer_rango()
+        if fin - ini < 3:
+            QMessageBox.warning(self, "Recorte", "El clip debe durar al menos 3 segundos.")
+            self.tabs.setCurrentIndex(3)
+            return
         self.resultado = {"subtitulos": subs, "estilo": self.leer_estilo(), "diseno": diseno,
+                          "inicio_s": ini, "fin_s": fin, "musica": self.leer_musica(),
                           "todos": self.chk_todos.isChecked()}
         self.accept()
 
     def done(self, r):
-        for f in ("_preview.jpg", "_fotograma.jpg"):
+        if hasattr(self, "player"):
+            self.player.stop()
+            self.player.setSource(QUrl())
+        for f in ("_preview.jpg", "_fotograma.jpg", "_prueba_audio.m4a"):
             (self.carpeta / f).unlink(missing_ok=True)
         super().done(r)
