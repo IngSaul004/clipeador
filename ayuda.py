@@ -135,6 +135,26 @@ OPCIONES = {
                  "• Marcar dónde está tu webcam si no se detectó bien.<br><br>"
                  "Con <b>Aplicar a todos</b>, el estilo y la cámara se usan en todo el proyecto.",
     },
+    "generar_mas": {
+        "titulo": "Generar más / Volver a generar",
+        "corto": "Saca clips nuevos del mismo directo, sin repetir momentos.",
+        "largo": "La app recuerda qué partes del directo ya se usaron en clips, <b>incluidos los "
+                 "que borraste</b>, y nunca las vuelve a usar.<br><br>"
+                 "• <b>Generar más</b>: conserva tus clips y agrega otros nuevos.<br>"
+                 "• <b>Volver a generar</b>: borra los clips actuales y saca otros distintos.<br><br>"
+                 "Usa las opciones de la izquierda (cantidad, duración...). Es rápido porque "
+                 "reutiliza la descarga y la transcripción.",
+    },
+    "notificaciones": {
+        "titulo": "Notificaciones",
+        "corto": "Te avisa cuando tus clips estén listos.",
+        "largo": "Mientras la app trabaja puedes hacer otra cosa: cuando terminen tus clips (o "
+                 "si algo falla) te llega un aviso de Windows. Haz clic en él para volver a "
+                 "Clipeador.<br><br>Solo avisa si estás en <b>otra ventana</b>; si estás viendo "
+                 "la app no hace falta.<br><br>¿No te llegan? Revisa en Windows: <b>Configuración → "
+                 "Sistema → Notificaciones</b>, que estén activadas y que el modo "
+                 "<b>No molestar</b> esté apagado.",
+    },
     # --- editor ---
     "ed_subtitulos": {
         "titulo": "Subtítulos",

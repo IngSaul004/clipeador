@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -180,6 +180,8 @@ class Opciones:
     ignorar_musica: bool = True  # no hacer clips donde suena una cancion (intros, outros)
     saltar_inicio_min: int = 0   # ignorar los primeros N minutos ("empezamos pronto")
     saltar_final_min: int = 0    # ignorar los ultimos N minutos (despedida)
+    excluir: list = field(default_factory=list)   # [(inicio_s, fin_s)] tramos ya usados
+    proyecto: Path | None = None # si se da, los clips nuevos se AGREGAN a este proyecto
     estilo: dict = field(default_factory=dict)
     carpeta_salida: Path = field(default_factory=carpeta_salida_default)
 
@@ -565,9 +567,14 @@ class Motor:
         prohibido[: self.o.saltar_inicio_min * 60] = True
         if self.o.saltar_final_min:
             prohibido[-self.o.saltar_final_min * 60:] = True
+        # tramos que ya se usaron en clips anteriores (con 3 s de margen: que no se "toquen")
+        for a, b in self.o.excluir:
+            prohibido[max(int(a) - 3, 0): int(math.ceil(b)) + 3] = True
+        if self.o.excluir:
+            self.avisar(76, f"Evitando {len(self.o.excluir)} momentos que ya usaste...")
         if prohibido.all():
-            raise ErrorClipeador("Con las zonas ignoradas (música, inicio y final) no queda "
-                                 "nada del video para buscar clips. Revisa esas opciones.")
+            raise ErrorClipeador("Con las zonas ignoradas (música, inicio, final y clips ya "
+                                 "hechos) no queda nada del video para buscar clips.")
         puntaje[prohibido] = -abs(puntaje).max() - 1
         momentos = self.elegir_momentos(puntaje, self.o.duracion, self.o.clips)
         # frases dentro de zonas prohibidas (letra de canciones, intro) no van a subtitulos ni texto
@@ -575,12 +582,22 @@ class Motor:
         trans_clips = [t for t in transcripcion
                        if not prohibido[min(int((t["inicio"] + t["fin"]) / 2), ultimo)]]
         if not momentos:
+            if self.o.excluir:
+                raise ErrorClipeador(
+                    f"Ya no quedan más momentos destacados en este directo (ya usaste "
+                    f"{len(self.o.excluir)}).\n\nPrueba con clips más cortos o desactiva "
+                    "'Música' en 'Qué ignorar'.")
             raise ErrorClipeador("No se encontraron momentos destacados en este video.")
+
+        # --- proyecto existente: se respetan su diseno (camara) y su estilo ---
+        previo = {}
+        if self.o.proyecto and (Path(self.o.proyecto) / "reporte.json").exists():
+            previo = json.loads((Path(self.o.proyecto) / "reporte.json").read_text(encoding="utf-8"))
 
         # --- diseno: buscar la webcam si se pidio ---
         dims = render.dimensiones(video)
-        diseno = {"modo": self.o.formato, "camara": None}
-        if self.o.formato == "camara":
+        diseno = previo.get("diseno") or {"modo": self.o.formato, "camara": None}
+        if not previo and self.o.formato == "camara":
             self.avisar(77, "Buscando tu webcam en el video...")
             diseno["camara"] = render.detectar_camara(video, len(volumen))
             if diseno["camara"]:
@@ -588,15 +605,25 @@ class Motor:
             else:
                 self.avisar(77, "No se encontro webcam: se usa juego completo. "
                                 "Puedes marcarla a mano en 'Editar clip'.")
-        estilo = {**render.ESTILO_DEFAULT, **(self.o.estilo or {})}
+        estilo = {**render.ESTILO_DEFAULT, **(previo.get("estilo") or self.o.estilo or {})}
 
-        proyecto = base / f"{time.strftime('%Y-%m-%d_%H%M')} - {_nombre_seguro(titulo)}"
+        if previo:
+            proyecto = Path(self.o.proyecto)
+        else:
+            proyecto = base / f"{time.strftime('%Y-%m-%d_%H%M')} - {_nombre_seguro(titulo)}"
         proyecto.mkdir(parents=True, exist_ok=True)
 
+        # los clips anteriores que aun existen se conservan; la numeracion sigue despues
+        anteriores = [c for c in previo.get("clips", []) if (proyecto / c["archivo"]).exists()]
+        numeros = [int(m.group(1)) for c in anteriores
+                   if (m := re.match(r"clip_(\d+)", c["archivo"]))]
+        siguiente = max(numeros, default=0) + 1
+
         clips = []
-        for i, (ini, fin) in enumerate(momentos, 1):
+        for k, (ini, fin) in enumerate(momentos):
+            i = siguiente + k
             self._revisar()
-            self.avisar(78 + 22 * (i - 1) / len(momentos), f"Creando clip {i} de {len(momentos)}...")
+            self.avisar(78 + 22 * k / len(momentos), f"Creando clip {k + 1} de {len(momentos)}...")
             ini, fin = self.ajustar_a_frases(ini, fin, transcripcion)
             # el ajuste a frases no debe "meterse" otra vez a una zona prohibida (musica, intro)
             while ini < fin - 5 and prohibido[min(int(ini), len(prohibido) - 1)]:
@@ -622,18 +649,31 @@ class Motor:
                 "subtitulos": subs,
             })
 
+        # "usados": TODOS los tramos que alguna vez fueron clip (aunque los borres despues),
+        # para que "Generar mas" / "Volver a generar" nunca los repitan
+        usados = previo.get("usados") or [[c["inicio_s"], c["fin_s"]] for c in previo.get("clips", [])]
+        usados = usados + [[c["inicio_s"], c["fin_s"]] for c in clips]
+
         guardar_proyecto(proyecto, {
             "version": 2, "titulo": titulo, "fuente": self.o.fuente,
-            "creado": time.strftime("%Y-%m-%d %H:%M"),
+            "creado": previo.get("creado") or time.strftime("%Y-%m-%d %H:%M"),
             "video": str(Path(video).resolve()),
             "transcripcion": str(next(trabajo.glob(
                 f"transcripcion_{self.o.modelo}_p{self.o.pista_voz}.json"), "")),
             "ancho": dims[0], "alto": dims[1],
-            "diseno": diseno, "estilo": estilo, "clips": clips,
-            "pista_voz": self.o.pista_voz, "pista_clip": 0,
+            "diseno": diseno, "estilo": estilo, "clips": anteriores + clips,
+            "pista_voz": self.o.pista_voz, "pista_clip": 0, "usados": usados,
+            "modelo": self.o.modelo, "idioma": self.o.idioma,
         })
-        self.avisar(100, f"Listo: {len(clips)} clips creados.")
+        self.avisar(100, f"Listo: {len(clips)} clip{'' if len(clips) == 1 else 's'} "
+                         f"creado{'' if len(clips) == 1 else 's'}.")
         return proyecto
+
+
+def tramos_usados(datos: dict) -> list:
+    """Tramos ya usados de un proyecto (los de versiones viejas se sacan de sus clips)."""
+    return datos.get("usados") or [[c["inicio_s"], c["fin_s"]] for c in datos.get("clips", [])
+                                   if "inicio_s" in c and "fin_s" in c]
 
 
 def guardar_proyecto(carpeta: Path, datos: dict):

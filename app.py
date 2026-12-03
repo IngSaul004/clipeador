@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate,
-                               QTextBrowser, QVBoxLayout, QWidget)
+                               QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
 import actualizador
 import ayuda
@@ -148,6 +148,40 @@ class Trabajador(QObject):
             self.fallo.emit(str(e))
         except Exception as e:  # cualquier error inesperado tambien se muestra
             self.fallo.emit(f"Error inesperado: {type(e).__name__}: {e}")
+
+    def _generar_mas(self, reemplazar: bool):
+        datos, carpeta = self.datos_proyecto, self.proyecto_actual
+        if not carpeta or self.hilo:
+            return
+        if datos.get("version", 1) < 2 or not datos.get("fuente"):
+            QMessageBox.information(self, APP_NOMBRE, "Este proyecto se creó con una versión "
+                                    "anterior. Genera uno nuevo desde el panel izquierdo.")
+            return
+        clips = datos.get("clips", [])
+        if reemplazar and clips and QMessageBox.question(
+                self, "Volver a generar",
+                f"Se borrarán los {len(clips)} clips de este proyecto y se buscarán "
+                f"{self.n_clips.value()} momentos DISTINTOS.\n\n¿Continuar?") != QMessageBox.Yes:
+            return
+        usados = motor.tramos_usados(datos)
+        if reemplazar:
+            self.player.stop()
+            self.player.setSource(QUrl())
+            QApplication.processEvents()          # Windows: soltar el video antes de borrarlo
+            for c in clips:
+                (carpeta / c["archivo"]).unlink(missing_ok=True)
+                (carpeta / c["archivo"]).with_suffix(".jpg").unlink(missing_ok=True)
+            datos["usados"], datos["clips"] = usados, []
+            motor.guardar_proyecto(carpeta, datos)
+            self._cambiar_proyecto(self.historial.currentIndex())
+        self._seleccionar_despues = len(datos.get("clips", []))   # el primer clip nuevo
+        # mismo modelo, idioma, pista y carpeta que el proyecto original: asi se REUTILIZAN
+        # la descarga y la transcripcion (si cambiara el modelo, habria que transcribir todo)
+        self._lanzar(self._opciones_panel(
+            datos["fuente"], proyecto=carpeta, excluir=usados, carpeta_salida=carpeta.parent,
+            pista_voz=datos.get("pista_voz", 0),
+            modelo=datos.get("modelo", self.modelo.currentText()),
+            idioma=datos.get("idioma", self.idioma.currentText())))
 
     def cancelar(self):
         if self.motor:
@@ -416,9 +450,88 @@ class Ventana(QMainWindow):
         # descripciones iniciales (las de abajo de Modelo y Formato)
         self.desc_modelo.setText(ayuda.MODELOS.get(self.modelo.currentText(), ""))
         self.desc_formato.setText(ayuda.FORMATOS.get(self.formato.currentData(), ""))
+        self._icono_notif()
+        if self._notif_activas():
+            self._preparar_bandeja()
         primera_vez = not self.ajustes.value("bienvenida_vista")
         if primera_vez and not {"--sin-bienvenida", "--captura"} & set(sys.argv):
             QTimer.singleShot(700, self._bienvenida)
+
+    # -----------------------------------------------------------------------
+    # Notificaciones (solo si el usuario las permite)
+    # -----------------------------------------------------------------------
+    def _notif_activas(self) -> bool:
+        return self.ajustes.value("notificaciones") == "si"
+
+    def _preparar_bandeja(self):
+        """El icono junto al reloj de Windows: es lo que permite mandar avisos."""
+        if getattr(self, "bandeja", None) or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.bandeja = QSystemTrayIcon(QIcon(recurso("icono.png")), self)
+        self.bandeja.setToolTip(f"{APP_NOMBRE} · by {APP_AUTOR}")
+        menu = QMenu(self)
+        menu.addAction("Abrir Clipeador", self._traer_al_frente)
+        menu.addAction("Salir", self.close)
+        self.bandeja.setContextMenu(menu)
+        self.bandeja.messageClicked.connect(self._traer_al_frente)
+        self.bandeja.activated.connect(
+            lambda razon: razon == QSystemTrayIcon.Trigger and self._traer_al_frente())
+        self.bandeja.show()
+
+    def _traer_al_frente(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def notificar(self, titulo, texto, error=False, siempre=False):
+        """Aviso de Windows. Solo si el usuario lo permitio y NO esta viendo la app."""
+        if not self._notif_activas() or (self.isActiveWindow() and not siempre):
+            return
+        self._preparar_bandeja()
+        if getattr(self, "bandeja", None):
+            self.bandeja.showMessage(titulo, texto,
+                                     QSystemTrayIcon.Warning if error else QIcon(recurso("icono.png")),
+                                     8000)
+
+    def _preguntar_notificaciones(self):
+        """La primera vez que generas clips: pedir permiso (no se activan sin preguntar)."""
+        if self.ajustes.value("notificaciones") in ("si", "no"):
+            return
+        caja = QMessageBox(self)
+        caja.setWindowTitle("Notificaciones")
+        caja.setIconPixmap(pixmap_icono("bell", "acento", 40))
+        caja.setText("<b>¿Quieres que te avise cuando tus clips estén listos?</b>")
+        caja.setInformativeText("Así puedes hacer otras cosas mientras Clipeador trabaja. "
+                                "Te llegará un aviso de Windows al terminar.\n\n"
+                                "Puedes cambiarlo cuando quieras con la campana de arriba.")
+        si = caja.addButton("Sí, avísame", QMessageBox.AcceptRole)
+        caja.addButton("No, gracias", QMessageBox.RejectRole)
+        caja.exec()
+        self.ajustes.setValue("notificaciones", "si" if caja.clickedButton() is si else "no")
+        if self._notif_activas():
+            self._preparar_bandeja()
+        self._icono_notif()
+
+    def _alternar_notificaciones(self):
+        activar = not self._notif_activas()
+        self.ajustes.setValue("notificaciones", "si" if activar else "no")
+        self._icono_notif()
+        if activar:
+            self._preparar_bandeja()
+            self.notificar("Notificaciones activadas",
+                           "Así te avisaremos cuando tus clips estén listos.", siempre=True)
+        elif getattr(self, "bandeja", None):
+            self.bandeja.hide()
+            self.bandeja = None
+        self._estado("Notificaciones " + ("activadas." if activar else "desactivadas."))
+
+    def _icono_notif(self):
+        activas = self._notif_activas()
+        self.btn_notif.setIcon(ic("bell" if activas else "bell-off", "texto2"))
+        self.btn_notif.setIconSize(QSize(18, 18))
+        self.btn_notif.setToolTip(
+            ("Notificaciones activadas" if activas else "Notificaciones desactivadas")
+            + "\nClic para " + ("desactivarlas" if activas else "activarlas"))
 
     def _bienvenida(self):
         ayuda_ui.Bienvenida(self).exec()
@@ -430,6 +543,7 @@ class Ventana(QMainWindow):
     def _tema_cambio(self):
         repintar_iconos()
         self._icono_tema()
+        self._icono_notif()
         self.lista.viewport().update()
 
     # -----------------------------------------------------------------------
@@ -514,6 +628,7 @@ class Ventana(QMainWindow):
             QMessageBox.warning(self, APP_NOMBRE, f"No se pudo activar la GPU:\n{error}")
         else:
             msg = "¡GPU activada! Ahora Whisper usará tu tarjeta NVIDIA."
+            self.notificar("GPU activada", "Whisper ya puede usar tu tarjeta NVIDIA.")
             if self.modelo.currentText() in ("tiny", "base", "small"):
                 if QMessageBox.question(
                         self, APP_NOMBRE, msg + "\n\nCon GPU puedes usar el modelo "
@@ -536,6 +651,7 @@ class Ventana(QMainWindow):
         self.btn_update.setIcon(ic("circle-arrow-up", "acento"))
         self.btn_update.style().unpolish(self.btn_update)
         self.btn_update.style().polish(self.btn_update)
+        self.notificar(f"Clipeador {info['version']} disponible", "Abre la app para actualizar.")
         dlg = DialogoActualizacion(self.actualizador, info, self)
         dlg.setAttribute(Qt.WA_DeleteOnClose)  # al cerrarse se desconecta de las senales
         dlg.exec()
@@ -585,6 +701,9 @@ class Ventana(QMainWindow):
         h.addWidget(self.btn_tema)
         self._icono_tema()
 
+        self.btn_notif = boton("", nombre="plano")
+        self.btn_notif.clicked.connect(self._alternar_notificaciones)
+        h.addWidget(self.btn_notif)
         self.btn_ayuda = boton("Ayuda", "book-open", "plano")
         menu = QMenu(self)
         menu.addAction(ic("sparkles", "texto2", 16), "Primeros pasos", self._bienvenida)
@@ -878,6 +997,19 @@ class Ventana(QMainWindow):
         v.addWidget(self.pila_galeria, 1)
 
         fila = QHBoxLayout()
+        fila.setSpacing(8)
+        self.btn_mas = boton("Generar más", "list-plus", "secundario",
+                             tip="Agrega clips nuevos sin repetir momentos")
+        self.btn_mas.clicked.connect(lambda: self._generar_mas(reemplazar=False))
+        fila.addWidget(self.btn_mas, 1)
+        self.btn_otra_vez = boton("Volver a generar", "shuffle",
+                                  tip="Borra estos clips y saca otros distintos")
+        self.btn_otra_vez.clicked.connect(lambda: self._generar_mas(reemplazar=True))
+        fila.addWidget(self.btn_otra_vez, 1)
+        fila.addWidget(BotonAyuda("generar_mas"))
+        v.addLayout(fila)
+
+        fila = QHBoxLayout()
         b = boton("Abrir carpeta", "folder-open")
         b.clicked.connect(lambda: self.proyecto_actual and abrir_en_explorador(self.proyecto_actual))
         fila.addWidget(b)
@@ -1067,7 +1199,11 @@ class Ventana(QMainWindow):
         if self.hilo:
             return
         self._guardar_ajustes()
-        opciones = Opciones(
+        self._lanzar(self._opciones_panel(fuente))
+
+    def _opciones_panel(self, fuente, **extra) -> Opciones:
+        """Las opciones tal como estan en el panel izquierdo (+ cambios en 'extra')."""
+        datos = dict(
             fuente=fuente, clips=self.n_clips.value(), duracion=self.duracion.value(),
             modelo=self.modelo.currentText(), idioma=self.idioma.currentText(),
             formato=self.formato.currentData(), subtitulos=self.subtitulos.isChecked(),
@@ -1076,7 +1212,13 @@ class Ventana(QMainWindow):
             pista_voz=self.pista.currentData() if not self.pista.isHidden() else 0,
             ignorar_musica=self.musica.isChecked(), saltar_inicio_min=self.saltar_inicio.value(),
             saltar_final_min=self.saltar_final.value())
+        datos.update(extra)
+        return Opciones(**datos)
 
+    def _lanzar(self, opciones: Opciones):
+        if self.hilo:
+            return
+        self._preguntar_notificaciones()
         self.registro.clear()
         self._trabajando(True)
         self.hilo = QThread(self)
@@ -1091,6 +1233,40 @@ class Ventana(QMainWindow):
             s.connect(self._limpiar_hilo)
         self.hilo.start()
 
+    def _generar_mas(self, reemplazar: bool):
+        datos, carpeta = self.datos_proyecto, self.proyecto_actual
+        if not carpeta or self.hilo:
+            return
+        if datos.get("version", 1) < 2 or not datos.get("fuente"):
+            QMessageBox.information(self, APP_NOMBRE, "Este proyecto se creó con una versión "
+                                    "anterior. Genera uno nuevo desde el panel izquierdo.")
+            return
+        clips = datos.get("clips", [])
+        if reemplazar and clips and QMessageBox.question(
+                self, "Volver a generar",
+                f"Se borrarán los {len(clips)} clips de este proyecto y se buscarán "
+                f"{self.n_clips.value()} momentos DISTINTOS.\n\n¿Continuar?") != QMessageBox.Yes:
+            return
+        usados = motor.tramos_usados(datos)
+        if reemplazar:
+            self.player.stop()
+            self.player.setSource(QUrl())
+            QApplication.processEvents()          # Windows: soltar el video antes de borrarlo
+            for c in clips:
+                (carpeta / c["archivo"]).unlink(missing_ok=True)
+                (carpeta / c["archivo"]).with_suffix(".jpg").unlink(missing_ok=True)
+            datos["usados"], datos["clips"] = usados, []
+            motor.guardar_proyecto(carpeta, datos)
+            self._cambiar_proyecto(self.historial.currentIndex())
+        self._seleccionar_despues = len(datos.get("clips", []))   # el primer clip nuevo
+        # mismo modelo, idioma, pista y carpeta que el proyecto original: asi se REUTILIZAN
+        # la descarga y la transcripcion (si cambiara el modelo, habria que transcribir todo)
+        self._lanzar(self._opciones_panel(
+            datos["fuente"], proyecto=carpeta, excluir=usados, carpeta_salida=carpeta.parent,
+            pista_voz=datos.get("pista_voz", 0),
+            modelo=datos.get("modelo", self.modelo.currentText()),
+            idioma=datos.get("idioma", self.idioma.currentText())))
+
     def cancelar(self):
         if self.trabajador:
             self.estado.setText("Cancelando... (termina el paso actual)")
@@ -1099,6 +1275,8 @@ class Ventana(QMainWindow):
 
     def _trabajando(self, si: bool):
         self.btn_generar.setEnabled(not si)
+        self.btn_mas.setEnabled(not si and self.proyecto_actual is not None)
+        self.btn_otra_vez.setEnabled(not si and self.proyecto_actual is not None)
         self.btn_cancelar.setVisible(si)
         self.btn_cancelar.setEnabled(True)
         self.entrada.setEnabled(not si)
@@ -1125,11 +1303,21 @@ class Ventana(QMainWindow):
         self.pasos.poner(100)
         self._estado("¡Clips listos!", "ok")
         self._refrescar_historial(seleccionar=Path(carpeta))
+        nuevo = getattr(self, "_seleccionar_despues", 0)
+        if 0 <= nuevo < self.lista.count():
+            self.lista.setCurrentRow(nuevo)
+            self.lista.scrollToItem(self.lista.item(nuevo))
+        self._seleccionar_despues = 0
         QApplication.alert(self)
+        n = len(self.datos_proyecto.get("clips", [])) - nuevo
+        self.notificar("Tus clips están listos",
+                       f"{n} clip{'' if n == 1 else 's'} nuevo{'' if n == 1 else 's'} de "
+                       f"«{self.datos_proyecto.get('titulo', '')}». Haz clic para verlos.")
 
     def _fallo(self, msg: str):
         self.pasos.hide()
         self._estado("Hubo un problema.", "error")
+        self.notificar("No se pudieron generar los clips", msg.splitlines()[0][:150], error=True)
         self.registro.appendPlainText("\n" + msg)
         QMessageBox.warning(self, APP_NOMBRE, msg)
 
@@ -1165,6 +1353,8 @@ class Ventana(QMainWindow):
             self.proyecto_actual = None
             self.lista.clear()
             self.pila_galeria.setCurrentIndex(0)
+            self.btn_mas.setEnabled(False)
+            self.btn_otra_vez.setEnabled(False)
             self.lbl_proyecto.setText("")
 
     def _cambiar_proyecto(self, idx: int):
@@ -1176,8 +1366,11 @@ class Ventana(QMainWindow):
         self.proyecto_actual = Path(ruta)
         self.datos_proyecto = motor.leer_proyecto(self.proyecto_actual)
         clips = self.datos_proyecto.get("clips", [])
+        for b in (self.btn_mas, self.btn_otra_vez):
+            b.setEnabled(self.hilo is None)
         self.lbl_proyecto.setText(f"{self.datos_proyecto.get('titulo', '')}  ·  "
-                                  f"{len(clips)} clips · {self.datos_proyecto.get('creado', '')}")
+                                  f"{len(clips)} clip{'' if len(clips) == 1 else 's'} · "
+                                  f"{self.datos_proyecto.get('creado', '')}")
         self.lista.clear()
         for i, c in enumerate(clips, 1):
             mini = self.proyecto_actual / Path(c["archivo"]).with_suffix(".jpg").name
@@ -1386,6 +1579,8 @@ class Ventana(QMainWindow):
         if self.trabajador:
             self.trabajador.cancelar()
         self._guardar_ajustes()
+        if getattr(self, "bandeja", None):
+            self.bandeja.hide()
         e.accept()
 
 
