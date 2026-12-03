@@ -79,6 +79,8 @@ app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor 
 editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
 actualizador.py → revisa GitHub Releases, descarga e instala versiones nuevas.
 tema.py         → tema claro/oscuro (sigue a Windows), hoja de estilos e iconos SVG.
+ayuda.py        → TODOS los textos de ayuda (burbujas "?", guía y bienvenida) en un solo lugar.
+ayuda_ui.py     → las piezas visuales de la ayuda: botón "?", burbuja, pasos, bienvenida y guía.
 gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
 clipeador.py    → la misma lógica, pero desde la terminal.
 ```

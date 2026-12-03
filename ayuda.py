@@ -1,0 +1,266 @@
+"""
+AYUDA - by QuttaDev
+
+TODOS los textos de ayuda de la app viven aqui. Las burbujas (?), las
+descripciones bajo cada opcion, la guia y la bienvenida leen de este archivo.
+Si cambias una explicacion, se actualiza en todos lados a la vez.
+
+Formato: cada opcion tiene
+    titulo  -> nombre corto
+    corto   -> una linea (tooltip al pasar el mouse)
+    largo   -> explicacion completa (burbuja al hacer clic en ?). Admite <b>, <br>, <i>.
+"""
+
+OPCIONES = {
+    "entrada": {
+        "titulo": "Link o archivo del directo",
+        "corto": "Pega el link de tu directo o abre un video de tu computadora.",
+        "largo": "Puedes usar:<br>"
+                 "• Un link de <b>YouTube</b>, <b>Twitch</b> o <b>Kick</b> de un directo ya terminado.<br>"
+                 "• Un video de tu computadora, como tu <b>grabación de OBS</b>.<br><br>"
+                 "<b>Recomendado:</b> la grabación de OBS. Tiene la mejor calidad, no hay que "
+                 "descargarla y, si separas tu micrófono en otra pista, la app solo escucha tu voz.",
+    },
+    "cantidad": {
+        "titulo": "Cantidad de clips",
+        "corto": "Cuántos clips quieres sacar del directo.",
+        "largo": "La app busca los <b>mejores momentos</b> y te da esta cantidad, del más "
+                 "interesante al menos interesante.<br><br>"
+                 "<b>Consejo:</b> pide unos cuantos de más (por ejemplo 8) y luego borra los que "
+                 "no te gusten. Es más rápido que volver a generar.",
+    },
+    "duracion": {
+        "titulo": "Duración de cada clip",
+        "corto": "Cuántos segundos dura cada clip.",
+        "largo": "La app ajusta un poco el inicio y el final para <b>no cortar a media frase</b>, "
+                 "así que puede variar unos segundos.<br><br>"
+                 "• <b>20-35 s</b>: ideal para TikTok y Shorts (la gente los ve completos).<br>"
+                 "• <b>45-60 s</b>: para momentos que necesitan contexto.<br>"
+                 "• Más de 60 s: YouTube ya no lo cuenta como Short.",
+    },
+    "formato": {
+        "titulo": "Formato del clip",
+        "corto": "Cómo se acomoda el video: vertical para Shorts/TikTok u horizontal.",
+        "largo": "• <b>Cámara arriba + juego</b>: busca tu webcam en el directo, la pone arriba "
+                 "y el juego abajo. Es el formato más popular en TikTok.<br>"
+                 "• <b>Juego completo</b>: todo el video centrado con un fondo difuminado.<br>"
+                 "• <b>Horizontal</b>: tal cual, para YouTube normal o recopilaciones.<br><br>"
+                 "Si la cámara no queda bien, la corriges en <b>Editar clip → Cámara</b>.",
+    },
+    "subtitulos": {
+        "titulo": "Subtítulos automáticos",
+        "corto": "Pone lo que dices como texto en el video.",
+        "largo": "Los subtítulos aumentan mucho la retención: <b>la mayoría ve los Shorts sin "
+                 "sonido</b>.<br><br>Salen en frases cortas, sincronizadas palabra por palabra. "
+                 "Puedes editar el texto, la fuente y los colores en <b>Editar clip</b>.",
+    },
+    "modelo": {
+        "titulo": "Modelo de IA (Whisper)",
+        "corto": "La IA que escucha y escribe lo que dices. Más grande = más preciso pero más lento.",
+        "largo": "Whisper es la inteligencia artificial que convierte tu voz en texto. De lo que "
+                 "entiende depende <b>qué momentos elige</b> y qué dicen los subtítulos.<br><br>"
+                 "La primera vez que usas un modelo se descarga (de 75 MB a 3 GB) y se queda "
+                 "guardado.",
+    },
+    "idioma": {
+        "titulo": "Idioma del directo",
+        "corto": "En qué idioma hablas en el directo.",
+        "largo": "Decirle el idioma a Whisper lo hace más preciso y rápido. Las palabras clave "
+                 "y groserías están pensadas para <b>español de México</b>.",
+    },
+    "gpu": {
+        "titulo": "Aceleración por GPU",
+        "corto": "Usa tu tarjeta NVIDIA para transcribir mucho más rápido.",
+        "largo": "Sin GPU, Whisper usa el procesador: funciona, pero un directo largo puede "
+                 "tardar bastante.<br><br>Con una tarjeta <b>NVIDIA</b> es varias veces más "
+                 "rápido. La primera vez hay que darle a <b>Activar GPU</b>: descarga ~1.3 GB de "
+                 "librerías oficiales de NVIDIA, solo una vez.<br><br>Desmarca <b>Usar</b> si "
+                 "quieres dejar la tarjeta libre (por ejemplo, mientras juegas).",
+    },
+    "filtrar": {
+        "titulo": "Ignorar audio del juego y ruido",
+        "corto": "Descarta frases que probablemente no dijiste tú.",
+        "largo": "Whisper a veces escribe cosas que oye del juego, de la música o hasta inventa "
+                 "frases cuando hay ruido (por ejemplo <i>\"Subtítulos realizados por la "
+                 "comunidad de Amara.org\"</i>).<br><br>Esta opción descarta las frases en las que "
+                 "Whisper no está seguro. <b>Déjala activada.</b><br><br>Si un personaje del juego "
+                 "habla muy claro, puede colarse: para eso la solución es separar tu micrófono "
+                 "en OBS (ve la guía).",
+    },
+    "musica": {
+        "titulo": "Ignorar música",
+        "corto": "No hace clips donde suena una canción (intros, outros, espera).",
+        "largo": "La app reconoce cuándo suena música: una canción es un sonido continuo, "
+                 "mientras que la voz tiene pequeñas pausas entre sílabas.<br><br>Así evita los "
+                 "clips de tu intro o de la canción de despedida.<br><br>Si juegas algo con "
+                 "música muy fuerte y la app ignora partes donde sí hablas, desactívala.",
+    },
+    "saltar": {
+        "titulo": "Ignorar primeros / últimos minutos",
+        "corto": "Partes del inicio o final del directo que no quieres revisar.",
+        "largo": "Útil para la pantalla de <b>\"empezamos pronto\"</b>, el saludo inicial o "
+                 "la despedida.<br><br>Ejemplo: si tu directo siempre empieza con 5 minutos de "
+                 "espera, pon <b>5</b> en <i>Primeros minutos</i>.",
+    },
+    "pista": {
+        "titulo": "Pista de tu voz",
+        "corto": "Qué pista de audio tiene SOLO tu micrófono.",
+        "largo": "Aparece cuando el video tiene <b>varias pistas de audio</b> (OBS puede grabar "
+                 "hasta 6).<br><br>Si grabas tu micrófono aparte, elige esa pista: la app "
+                 "analizará <b>solo tu voz</b>, sin el juego. El clip final conserva el audio "
+                 "completo de la pista 1.<br><br>Cómo configurarlo: <b>Ayuda → Separar tu voz (OBS)</b>.",
+    },
+    "salida": {
+        "titulo": "Carpeta de clips",
+        "corto": "Dónde se guardan tus clips.",
+        "largo": "Cada vez que generas clips se crea una carpeta nueva aquí, con la fecha y el "
+                 "título del directo. Adentro están los videos, sus miniaturas y un "
+                 "<b>reporte.json</b> con el porqué de cada clip.",
+    },
+    "puntaje": {
+        "titulo": "Puntaje",
+        "corto": "Qué tan buen momento es, según la app.",
+        "largo": "La app califica cada segundo del directo sumando:<br>"
+                 "• <b>Lo que dices</b>: palabras de emoción, risas, groserías...<br>"
+                 "• <b>Tu volumen</b>: cuando gritas o te ríes fuerte.<br>"
+                 "• <b>El chat</b>: cuando la gente escribe mucho (solo YouTube).<br><br>"
+                 "Los clips con más puntaje suelen ser los mejores, pero tú decides.",
+    },
+    "editar": {
+        "titulo": "Editar clip",
+        "corto": "Cambia subtítulos, fuente, colores y el recuadro de tu cámara.",
+        "largo": "Abre el editor del clip seleccionado. Ahí puedes:<br>"
+                 "• Corregir el texto o los tiempos de los subtítulos.<br>"
+                 "• Cambiar la fuente, el tamaño, los colores y la posición.<br>"
+                 "• Marcar dónde está tu webcam si no se detectó bien.<br><br>"
+                 "Con <b>Aplicar a todos</b>, el estilo y la cámara se usan en todo el proyecto.",
+    },
+    # --- editor ---
+    "ed_subtitulos": {
+        "titulo": "Subtítulos",
+        "corto": "Corrige lo que dice cada subtítulo y cuándo aparece.",
+        "largo": "Cada fila es un subtítulo. <b>Doble clic</b> para editar.<br>"
+                 "• <b>Inicio / Fin</b>: segundos desde que empieza el clip (ej. 2.5).<br>"
+                 "• <b>Unir</b>: junta una frase con la siguiente.<br>"
+                 "• <b>Volver a dividir</b>: rehace todos los subtítulos con N palabras cada uno "
+                 "(borra tus cambios de texto).",
+    },
+    "ed_estilo": {
+        "titulo": "Estilo",
+        "corto": "Cómo se ven los subtítulos.",
+        "largo": "• Las fuentes con <b>estrella</b> vienen con la app y siempre funcionan.<br>"
+                 "• Un <b>borde grueso</b> hace que el texto se lea sobre cualquier fondo.<br>"
+                 "• <b>Posición vertical</b>: en formato cámara + juego, ponlo un poco abajo "
+                 "de la cámara para no taparte la cara.<br>"
+                 "• <b>Censurar</b>: cambia \"puta\" por \"p**a\" solo en el texto; el audio no se toca.",
+    },
+    "ed_camara": {
+        "titulo": "Cámara",
+        "corto": "Dónde está tu webcam en el directo.",
+        "largo": "Dibuja un recuadro sobre tu webcam arrastrando el mouse. Arrastra <b>dentro</b> "
+                 "del recuadro para moverlo y usa la <b>esquina inferior derecha</b> para cambiar "
+                 "su tamaño.<br><br>Incluye toda tu cámara pero nada del juego, así no se "
+                 "repite el juego arriba y abajo.",
+    },
+}
+
+# Descripcion que aparece DEBAJO del combo segun lo que este elegido
+MODELOS = {
+    "tiny": "El más rápido, pero se equivoca seguido. Solo para pruebas.",
+    "base": "Rápido y poco preciso. Para PCs lentas sin GPU.",
+    "small": "Equilibrado. Recomendado si no tienes GPU NVIDIA.",
+    "medium": "Preciso pero lento sin GPU.",
+    "large-v3-turbo": "Muy preciso y rápido con GPU. El mejor si activaste tu NVIDIA.",
+    "large-v3": "El más preciso y el más lento. Solo con una GPU potente.",
+}
+FORMATOS = {
+    "camara": "Tu webcam arriba y el juego abajo. Si no encuentra tu cámara, usa el juego completo.",
+    "completo": "Todo el video centrado, con el mismo video difuminado de fondo.",
+    "horizontal": "Sin cambios: 16:9 como el directo original.",
+}
+
+# Pasos que se ven mientras se generan los clips (porcentaje donde empieza cada uno)
+PASOS = [
+    (0, "Descargar", "download"),
+    (15, "Audio", "volume-2"),
+    (21, "Transcribir", "mic"),
+    (76, "Buscar momentos", "wand"),
+    (78, "Crear clips", "scissors"),
+]
+
+# Bienvenida: (icono, titulo, texto)
+BIENVENIDA = [
+    ("sparkles", "Bienvenido a Clipeador",
+     "Clipeador ve tus directos por ti y encuentra los <b>mejores momentos</b>: cuando te "
+     "ríes, gritas, explotas o el chat se vuelve loco.<br><br>Después los convierte en clips "
+     "<b>verticales con subtítulos</b>, listos para TikTok y YouTube Shorts."),
+    ("link", "1. Pega tu directo",
+     "Copia el link de tu directo de <b>YouTube, Twitch o Kick</b> y pégalo arriba a la "
+     "izquierda. También puedes abrir tu <b>grabación de OBS</b>.<br><br>"
+     "¿No sabes qué significa una opción? Haz clic en el <b>?</b> que tiene al lado."),
+    ("sparkles", "2. Genera los clips",
+     "Presiona <b>Generar clips</b> y deja que trabaje. Verás cada paso: descargar, escuchar "
+     "tu voz, buscar momentos y crear los clips.<br><br>La primera vez tarda más porque "
+     "descarga la IA. Si tienes tarjeta <b>NVIDIA</b>, actívala para que sea mucho más rápido."),
+    ("pencil", "3. Revisa y edita",
+     "Tus clips aparecen en el centro, ordenados por el directo. Haz clic en uno para verlo.<br><br>"
+     "Con <b>Editar clip</b> cambias los subtítulos, la fuente, los colores o el recuadro de tu "
+     "cámara. Con el botón de descarga lo guardas donde quieras.<br><br>"
+     "La guía completa está siempre en el botón <b>Ayuda</b>."),
+]
+
+# Guia completa: (icono, titulo, contenido en HTML sencillo)
+GUIA = [
+    ("lightbulb", "Cómo funciona", """
+<p>Clipeador hace en minutos lo que a ti te tomaría horas de ver el directo:</p>
+<ol>
+<li><b>Descarga</b> el video (o usa tu archivo de OBS).</li>
+<li><b>Escucha</b> el audio con Whisper, una IA que escribe todo lo que dices.</li>
+<li><b>Califica</b> cada segundo: tus palabras (emoción, risas, groserías), tu volumen y la actividad del chat.</li>
+<li><b>Elige</b> los momentos con más puntaje, sin cortar frases a la mitad.</li>
+<li><b>Crea</b> los clips: vertical, cámara arriba, subtítulos.</li>
+</ol>
+<p>Siempre revisa los clips antes de subirlos: la app propone, <b>tú decides</b>.</p>
+"""),
+    ("mic", "Separar tu voz (OBS)", """
+<p>Si tu voz y el juego van mezclados, la app puede confundir lo que dice el juego con lo que
+dices tú. La solución definitiva es grabar tu micrófono en <b>otra pista</b>:</p>
+<ol>
+<li>OBS → <b>Ajustes → Salida</b> → modo <b>Avanzado</b> → pestaña <b>Grabación</b> → marca las pistas <b>1 y 2</b>.</li>
+<li>En el mezclador: engrane → <b>Propiedades de audio avanzadas</b>:<br>
+&nbsp;&nbsp;• <b>Micrófono</b>: pistas 1 y 2<br>
+&nbsp;&nbsp;• <b>Audio del escritorio / juego</b>: solo pista 1</li>
+<li>Graba como siempre. En Clipeador, abre la grabación y en <b>Pista de tu voz</b> elige la 2.</li>
+</ol>
+<p>Tu directo no cambia (OBS transmite la pista 1).</p>
+"""),
+    ("zap", "Usar tu tarjeta NVIDIA", """
+<p>Con una tarjeta NVIDIA la transcripción es <b>varias veces más rápida</b>.</p>
+<ol>
+<li>Actualiza tu driver de NVIDIA (versión <b>570 o más nueva</b>; las RTX 50 lo necesitan).</li>
+<li>En <b>Inteligencia artificial</b>, presiona <b>Activar GPU</b>. Descarga ~1.3 GB una sola vez.</li>
+<li>Cambia el modelo a <b>large-v3-turbo</b>: mucho más preciso y sigue siendo rápido.</li>
+</ol>
+<p>Si algo falla, la app usa el procesador automáticamente y el registro dice por qué.</p>
+"""),
+    ("volume-2", "Música, intros y groserías", """
+<p><b>Música:</b> la app detecta cuándo suena una canción y no hace clips ahí. Para tu pantalla de
+espera usa también <b>Ignorar primeros minutos</b>.</p>
+<p><b>Groserías:</b> cuentan como momentos fuertes. Según las reglas de YouTube, decirlas en el
+video ya no quita monetización, pero:</p>
+<ul>
+<li>En el <b>título o la miniatura</b> sí la limitan.</li>
+<li>Un clip donde <b>casi todas las frases</b> tienen groserías tampoco es buena idea.</li>
+</ul>
+<p>Si lo necesitas, en el editor puedes <b>censurar</b> el texto (el audio no cambia).</p>
+"""),
+    ("star", "Consejos para tus Shorts", """
+<ul>
+<li><b>Los primeros 2 segundos</b> deciden si la gente se queda: elige clips que empiecen con acción.</li>
+<li><b>20-35 segundos</b> es la duración que más se ve completa.</li>
+<li>Usa el texto de <b>"Lo que dices en el clip"</b> como base para el título.</li>
+<li>Mejor <b>3 clips buenos</b> por directo que 15 regulares.</li>
+<li>Agrega algo tuyo (un título en pantalla, un comentario) para que no sea solo un recorte.</li>
+</ul>
+"""),
+]

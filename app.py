@@ -29,6 +29,9 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
                                QTextBrowser, QVBoxLayout, QWidget)
 
 import actualizador
+import ayuda
+import ayuda_ui
+from ayuda_ui import BotonAyuda, con_ayuda, descripcion, titulo_opcion
 import editor
 import gpu
 import motor
@@ -410,6 +413,19 @@ class Ventana(QMainWindow):
             QTimer.singleShot(2500, self.actualizador.buscar)
         self._para_actualizar = False
         QTimer.singleShot(0, self._revisar_gpu)
+        # descripciones iniciales (las de abajo de Modelo y Formato)
+        self.desc_modelo.setText(ayuda.MODELOS.get(self.modelo.currentText(), ""))
+        self.desc_formato.setText(ayuda.FORMATOS.get(self.formato.currentData(), ""))
+        primera_vez = not self.ajustes.value("bienvenida_vista")
+        if primera_vez and not {"--sin-bienvenida", "--captura"} & set(sys.argv):
+            QTimer.singleShot(700, self._bienvenida)
+
+    def _bienvenida(self):
+        ayuda_ui.Bienvenida(self).exec()
+        self.ajustes.setValue("bienvenida_vista", 1)
+
+    def _guia(self, seccion=0):
+        ayuda_ui.Guia(self, seccion).exec()
 
     def _tema_cambio(self):
         repintar_iconos()
@@ -569,6 +585,16 @@ class Ventana(QMainWindow):
         h.addWidget(self.btn_tema)
         self._icono_tema()
 
+        self.btn_ayuda = boton("Ayuda", "book-open", "plano")
+        menu = QMenu(self)
+        menu.addAction(ic("sparkles", "texto2", 16), "Primeros pasos", self._bienvenida)
+        menu.addAction(ic("book-open", "texto2", 16), "Guía completa", lambda: self._guia(0))
+        menu.addSeparator()
+        for i, (icono_g, titulo_g, _) in enumerate(ayuda.GUIA[1:], 1):
+            menu.addAction(ic(icono_g, "texto2", 16), titulo_g, lambda _=False, k=i: self._guia(k))
+        self.btn_ayuda.setMenu(menu)
+        self.btn_ayuda.setStyleSheet("QPushButton::menu-indicator { width: 0; }")
+        h.addWidget(self.btn_ayuda)
         self.btn_update = boton("Buscar actualizaciones", "refresh-cw", "plano")
         self.btn_update.clicked.connect(lambda: self.actualizador.buscar(manual=True))
         h.addWidget(self.btn_update)
@@ -626,7 +652,7 @@ class Ventana(QMainWindow):
         v = QVBoxLayout(contenido)
         v.setContentsMargins(18, 18, 18, 18)
         v.setSpacing(10)
-        v.addWidget(etiqueta("Nuevo proyecto", "seccion"))
+        v.addWidget(titulo_opcion("Nuevo proyecto", "entrada", "seccion"))
         d = etiqueta("Pega el link de tu directo (YouTube, Twitch, Kick) o abre tu grabación de OBS.",
                      "tenue")
         d.setWordWrap(True)
@@ -650,8 +676,8 @@ class Ventana(QMainWindow):
         g.setVerticalSpacing(8)
         self.n_clips = QSpinBox(minimum=1, maximum=30, value=5)
         self.duracion = QSpinBox(minimum=10, maximum=180, value=45, suffix=" s")
-        g.addWidget(etiqueta("Cantidad", "muy_tenue"), 0, 0)
-        g.addWidget(etiqueta("Duración", "muy_tenue"), 0, 1)
+        g.addWidget(titulo_opcion("Cantidad", "cantidad"), 0, 0)
+        g.addWidget(titulo_opcion("Duración", "duracion"), 0, 1)
         g.addWidget(self.n_clips, 1, 0)
         g.addWidget(self.duracion, 1, 1)
         self.formato = QComboBox()
@@ -661,11 +687,15 @@ class Ventana(QMainWindow):
                                 "Si no la encuentra, usa el juego completo.")
         self.formato.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.formato.setMinimumContentsLength(12)
-        g.addWidget(etiqueta("Formato", "muy_tenue"), 2, 0, 1, 2)
+        g.addWidget(titulo_opcion("Formato", "formato"), 2, 0, 1, 2)
         g.addWidget(self.formato, 3, 0, 1, 2)
         v.addLayout(g)
+        self.desc_formato = descripcion()
+        v.addWidget(self.desc_formato)
+        self.formato.currentIndexChanged.connect(lambda *_: self.desc_formato.setText(
+            ayuda.FORMATOS.get(self.formato.currentData(), "")))
         self.subtitulos = QCheckBox("Subtítulos automáticos")
-        v.addWidget(self.subtitulos)
+        v.addWidget(con_ayuda(self.subtitulos, "subtitulos"))
 
         # --- IA ---
         v.addSpacing(6)
@@ -681,13 +711,17 @@ class Ventana(QMainWindow):
                                "large-v3: el más preciso, el más lento")
         self.idioma = QComboBox()
         self.idioma.addItems(["es", "en", "pt"])
-        g.addWidget(etiqueta("Modelo", "muy_tenue"), 0, 0)
-        g.addWidget(etiqueta("Idioma", "muy_tenue"), 0, 1)
+        g.addWidget(titulo_opcion("Modelo", "modelo"), 0, 0)
+        g.addWidget(titulo_opcion("Idioma", "idioma"), 0, 1)
         g.addWidget(self.modelo, 1, 0)
         g.addWidget(self.idioma, 1, 1)
         g.setColumnStretch(0, 2)
         g.setColumnStretch(1, 1)
         v.addLayout(g)
+        self.desc_modelo = descripcion()
+        v.addWidget(self.desc_modelo)
+        self.modelo.currentTextChanged.connect(
+            lambda m: self.desc_modelo.setText(ayuda.MODELOS.get(m, "")))
 
         chip = QFrame()
         chip.setObjectName("chip")
@@ -709,6 +743,7 @@ class Ventana(QMainWindow):
         self.btn_gpu.clicked.connect(self._activar_gpu)
         self.btn_gpu.hide()
         fila.addWidget(self.btn_gpu)
+        fila.addWidget(BotonAyuda("gpu"))
         v.addWidget(chip)
 
         # --- filtros ---
@@ -717,10 +752,10 @@ class Ventana(QMainWindow):
         self.filtrar = QCheckBox("Audio del juego y ruido")
         self.filtrar.setToolTip("Descarta frases que Whisper no está seguro de que dijiste tú:\n"
                                 "música, efectos, voces del juego, alucinaciones.")
-        v.addWidget(self.filtrar)
+        v.addWidget(con_ayuda(self.filtrar, "filtrar"))
         self.musica = QCheckBox("Música (intros, canciones)")
         self.musica.setToolTip("Detecta los tramos donde suena una canción y no hace clips ahí.")
-        v.addWidget(self.musica)
+        v.addWidget(con_ayuda(self.musica, "musica"))
         g = QGridLayout()
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(8)
@@ -728,13 +763,13 @@ class Ventana(QMainWindow):
         self.saltar_inicio.setToolTip("Ignora el inicio del directo (pantalla de 'empezamos pronto').")
         self.saltar_final = QSpinBox(minimum=0, maximum=120, suffix=" min")
         self.saltar_final.setToolTip("Ignora el final del directo (despedida, canción de salida).")
-        g.addWidget(etiqueta("Primeros minutos", "muy_tenue"), 0, 0)
+        g.addWidget(titulo_opcion("Primeros minutos", "saltar"), 0, 0)
         g.addWidget(etiqueta("Últimos minutos", "muy_tenue"), 0, 1)
         g.addWidget(self.saltar_inicio, 1, 0)
         g.addWidget(self.saltar_final, 1, 1)
         v.addLayout(g)
 
-        self.lbl_pista = etiqueta("Pista de tu voz", "muy_tenue")
+        self.lbl_pista = titulo_opcion("Pista de tu voz", "pista")
         self.pista = QComboBox()
         self.pista.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.pista.setToolTip("Si grabaste con OBS usando pistas separadas, elige la pista donde\n"
@@ -759,6 +794,7 @@ class Ventana(QMainWindow):
         b = boton("Cambiar", nombre="plano")
         b.clicked.connect(self._elegir_salida)
         fila.addWidget(b)
+        fila.addWidget(BotonAyuda("salida"))
         v.addLayout(fila)
 
         v.addStretch()
@@ -771,6 +807,9 @@ class Ventana(QMainWindow):
         self.btn_cancelar.clicked.connect(self.cancelar)
         self.btn_cancelar.hide()
         pv.addWidget(self.btn_cancelar)
+        self.pasos = ayuda_ui.IndicadorPasos()
+        self.pasos.hide()
+        pv.addWidget(self.pasos)
         self.barra = QProgressBar()
         self.barra.setRange(0, 1000)
         self.barra.setTextVisible(False)
@@ -794,7 +833,7 @@ class Ventana(QMainWindow):
         v = QVBoxLayout(p)
         v.setContentsMargins(18, 18, 18, 18)
         v.setSpacing(10)
-        v.addWidget(etiqueta("Mis clips", "seccion"))
+        v.addWidget(titulo_opcion("Mis clips", "puntaje", "seccion"))
         fila = QHBoxLayout()
         self.historial = QComboBox()
         self.historial.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -818,9 +857,15 @@ class Ventana(QMainWindow):
         t = etiqueta("Aún no tienes clips", "seccion")
         t.setAlignment(Qt.AlignCenter)
         vv.addWidget(t)
-        t = etiqueta("Pega el link de un directo y presiona\n'Generar clips'.", "tenue")
+        t = etiqueta("1. Pega el link de tu directo a la izquierda.<br>"
+                     "2. Presiona <b>Generar clips</b>.<br>"
+                     "3. Aquí aparecerán tus clips para revisarlos.", "tenue")
         t.setAlignment(Qt.AlignCenter)
         vv.addWidget(t)
+        b = boton("Ver la guía rápida", "book-open", "secundario")
+        b.clicked.connect(self._bienvenida)
+        vv.addSpacing(6)
+        vv.addWidget(b, 0, Qt.AlignHCenter)
         vv.addStretch()
         self.pila_galeria.addWidget(vacio)
 
@@ -907,7 +952,7 @@ class Ventana(QMainWindow):
         fila = QHBoxLayout()
         fila.setSpacing(8)
         self.btn_editar = boton("Editar clip", "pencil", "principal",
-                                tip="Subtítulos, fuente, colores y recuadro de la cámara")
+                                tip=ayuda.OPCIONES["editar"]["corto"])
         self.btn_editar.clicked.connect(self._editar_clip)
         fila.addWidget(self.btn_editar, 1)
         self.btn_guardar = boton("", "download", "icono", tip="Guardar como...")
@@ -1059,9 +1104,12 @@ class Ventana(QMainWindow):
         self.entrada.setEnabled(not si)
         if si:
             self.barra.setValue(0)
+            self.pasos.poner(0)
+            self.pasos.show()
 
     def _progreso(self, pct: float, msg: str):
         self.barra.setValue(int(pct * 10))
+        self.pasos.poner(pct)
         self._estado(msg)
         ultimo = self.registro.toPlainText().rsplit("\n", 1)[-1]
         # las lineas de "Transcribiendo 41%" se reemplazan para no llenar el registro
@@ -1074,18 +1122,21 @@ class Ventana(QMainWindow):
             self.registro.appendPlainText(msg)
 
     def _terminado(self, carpeta: str):
+        self.pasos.poner(100)
         self._estado("¡Clips listos!", "ok")
         self._refrescar_historial(seleccionar=Path(carpeta))
         QApplication.alert(self)
 
     def _fallo(self, msg: str):
+        self.pasos.hide()
         self._estado("Hubo un problema.", "error")
         self.registro.appendPlainText("\n" + msg)
         QMessageBox.warning(self, APP_NOMBRE, msg)
 
     def _cancelado(self):
-        self.estado.setText("Cancelado.")
+        self._estado("Cancelado.")
         self.barra.setValue(0)
+        self.pasos.hide()
 
     def _limpiar_hilo(self, *_):
         self._trabajando(False)

@@ -180,6 +180,21 @@ QMenu {{ background: {c['superficie']}; border: 1px solid {c['borde_fuerte']}; b
     padding: 4px; }}
 QMenu::item {{ padding: 7px 14px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {c['acento_suave']}; }}
+QMenu::separator {{ height: 1px; background: {c['borde']}; margin: 4px 8px; }}
+
+/* --- ayuda --- */
+QFrame#burbuja {{ background: {c['superficie']}; border: 1px solid {c['borde_fuerte']};
+    border-radius: 12px; }}
+QLabel#burbuja_titulo {{ font-weight: 700; font-size: 14px; }}
+QLabel#burbuja_texto {{ color: {c['texto2']}; }}
+QPushButton#ayuda {{ background: transparent; border: none; padding: 0; min-width: 18px;
+    max-width: 18px; min-height: 18px; max-height: 18px; border-radius: 9px; }}
+QPushButton#ayuda:hover {{ background: {c['acento_suave']}; }}
+QLabel#descripcion {{ color: {c['tenue']}; font-size: 12px; padding: 0 2px; }}
+QLabel#paso_activo {{ color: {c['acento']}; font-weight: 600; font-size: 12px; }}
+QListWidget#guia_indice::item {{ padding: 9px 10px; border-radius: 8px; margin: 1px 0; }}
+QListWidget#guia_indice::item:selected {{ background: {c['acento_suave']}; color: {c['acento']}; }}
+QListWidget#guia_indice::item:hover:!selected {{ background: {c['elevado']}; }}
 """
 
 
@@ -206,12 +221,15 @@ def paleta_qt(c: dict) -> QPalette:
 # ---------------------------------------------------------------------------
 # Gestor de tema
 # ---------------------------------------------------------------------------
+ACTUAL: "GestorTema | None" = None    # el gestor activo (para modulos que no lo reciben)
 class GestorTema(QObject):
     """modo: "sistema" | "claro" | "oscuro". Emite 'cambio' cuando cambian los colores."""
     cambio = Signal()
 
     def __init__(self, app, modo="sistema"):
         super().__init__(app)
+        global ACTUAL
+        ACTUAL = self
         self.app = app
         self.modo = modo
         self.colores = OSCURO

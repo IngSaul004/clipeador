@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColo
                                QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+import ayuda_ui
 import render
 
 TEMA = None   # lo asigna app.iniciar_tema() (gestor de tema claro/oscuro)
@@ -247,8 +248,8 @@ class EditorClip(QDialog):
     def _tab_subtitulos(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(QLabel("Doble clic para editar. Los tiempos son en segundos desde "
-                           "el inicio del clip. Selecciona una fila para verla en la vista previa."))
+        v.addWidget(self._intro("Doble clic para editar. Selecciona una fila para verla en la "
+                                "vista previa.", "ed_subtitulos"))
         self.tabla = QTableWidget(0, 3)
         self.tabla.setHorizontalHeaderLabels(["Inicio", "Fin", "Texto"])
         self.tabla.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
@@ -285,6 +286,20 @@ class EditorClip(QDialog):
         fila.addWidget(self.btn_redividir)
         fila.addStretch()
         v.addLayout(fila)
+        return w
+
+    @staticmethod
+    def _intro(texto, clave):
+        """Texto corto al inicio de cada pestana + (?) con la explicacion completa."""
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 4)
+        h.setSpacing(6)
+        l = QLabel(texto)
+        l.setObjectName("tenue")
+        l.setWordWrap(True)
+        h.addWidget(l, 1)
+        h.addWidget(ayuda_ui.BotonAyuda(clave), 0, Qt.AlignTop)
         return w
 
     def _agregar_fila(self, i, f, t, fila=None):
@@ -357,6 +372,8 @@ class EditorClip(QDialog):
         w = QWidget()
         form = QFormLayout(w)
         form.setVerticalSpacing(12)
+        form.addRow(self._intro("Cómo se ven tus subtítulos. Los cambios se ven a la izquierda.",
+                                "ed_estilo"))
         e = self.estilo
 
         self.fuente = QComboBox()
@@ -463,9 +480,7 @@ class EditorClip(QDialog):
         self.formato.currentIndexChanged.connect(lambda *_: self._timer.start())
         fila.addWidget(self.formato, 1)
         v.addLayout(fila)
-        v.addWidget(QLabel("Arrastra sobre la imagen para marcar tu webcam. Arrastra dentro del "
-                           "recuadro para moverlo y usa la esquina inferior derecha para cambiar "
-                           "su tamaño."))
+        v.addWidget(self._intro("Arrastra sobre la imagen para marcar tu webcam.", "ed_camara"))
         self.selector = SelectorCamara()
         self.selector.rect_video = self.diseno.get("camara")
         self.selector.cambio.connect(self._camara_cambio)

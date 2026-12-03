@@ -1,14 +1,9 @@
-## Clipeador v1.4.0
+## Clipeador v1.5.0
 
-### 🎵 Adiós a los clips de la intro
-- **Detector de música:** la app reconoce los tramos donde suena una canción (intros, outros, música de espera) y no hace clips ahí, aunque la letra tenga palabras "fuertes".
-- **Ignorar primeros / últimos minutos:** para la pantalla de "empezamos pronto" o la despedida.
-- La letra de las canciones ya no se cuela en los subtítulos ni en el texto del clip.
-
-### 🎨 Nuevo diseño
-- **Tema claro y oscuro automático:** la app sigue el tema de Windows y cambia en vivo. También puedes fijarlo con el botón de tema (arriba a la derecha).
-- **Íconos SVG** nítidos en cualquier resolución, en lugar de emojis.
-- Galería con tarjetas: miniatura, inicio, duración y puntaje de cada clip.
-- El botón **Generar clips** y el progreso siempre visibles.
-- Opciones ordenadas por secciones: Clips, Inteligencia artificial y Qué ignorar.
-- Atajo: **barra espaciadora** para reproducir o pausar.
+### 🧭 Una app que se explica sola
+- **Botón (?) junto a cada opción:** haz clic y aparece una burbuja que explica qué hace, cuándo usarla y qué te recomendamos.
+- **Descripciones que cambian solas** debajo de *Modelo* y *Formato*, según lo que elijas.
+- **Pasos visibles** mientras se generan los clips: Descargar → Audio → Transcribir → Buscar momentos → Crear clips.
+- **Primeros pasos:** una guía corta de bienvenida la primera vez que abres la app.
+- **Botón Ayuda** (arriba a la derecha) con la guía completa: cómo funciona, separar tu voz en OBS, usar tu NVIDIA, música y groserías, y consejos para tus Shorts.
+- El editor también explica cada pestaña con su propio (?).
