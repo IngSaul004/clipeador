@@ -45,6 +45,13 @@ El directo no cambia (OBS transmite la pista 1). La app analiza la pista 2 y los
 
 Para VODs descargados (una sola pista), deja activado **Ignorar audio del juego / ruido**.
 
+## Música e intros
+
+La app detecta los tramos con **música** (una canción suena continua; la voz tiene micro-pausas
+entre sílabas) y no hace clips ahí. Además puedes ignorar los **primeros y últimos minutos**
+del directo. Si un juego con música muy fuerte confunde al detector, desactiva
+"Música (intros, canciones)" en *Qué ignorar*.
+
 ## Groserías
 
 Cuentan como momentos fuertes (lista `GROSERIAS` en `motor.py`, peso en `PESO_GROSERIAS`).
@@ -71,6 +78,7 @@ render.py       → CÓMO se ve: detectar webcam, diseño vertical, subtítulos 
 app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
 editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
 actualizador.py → revisa GitHub Releases, descarga e instala versiones nuevas.
+tema.py         → tema claro/oscuro (sigue a Windows), hoja de estilos e iconos SVG.
 gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
 clipeador.py    → la misma lógica, pero desde la terminal.
 ```
@@ -118,4 +126,6 @@ Para compilar localmente: `pip install pyinstaller` y luego `pyinstaller clipead
 
 ---
 
-<p align="center">Hecho con 💜 por <b>QuttaDev</b></p>
+Íconos: [Lucide](https://lucide.dev) (licencia ISC). Fuentes: Google Fonts (OFL / Apache 2.0).
+
+<p align="center">Hecho por <b>QuttaDev</b></p>

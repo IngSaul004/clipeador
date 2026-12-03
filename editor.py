@@ -23,6 +23,27 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColo
 
 import render
 
+TEMA = None   # lo asigna app.iniciar_tema() (gestor de tema claro/oscuro)
+
+
+def _ic(nombre, rol="texto2", tam=16):
+    from PySide6.QtGui import QIcon
+    return TEMA.icono(nombre, rol, tam) if TEMA else QIcon()
+
+
+def _c(rol, defecto):
+    return TEMA.colores.get(rol, defecto) if TEMA else defecto
+
+
+def _boton(texto, icono=None, nombre=None, rol=None):
+    b = QPushButton(texto)
+    if nombre:
+        b.setObjectName(nombre)
+    if icono:
+        b.setIcon(_ic(icono, rol or ("#FFFFFF" if nombre == "principal" else "texto2")))
+    b.setCursor(Qt.PointingHandCursor)
+    return b
+
 
 # ---------------------------------------------------------------------------
 # Selector del recuadro de la camara
@@ -70,9 +91,9 @@ class SelectorCamara(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#0F1117"))
+        p.fillRect(self.rect(), QColor(_c("superficie2", "#0F1117")))
         if self.imagen.isNull():
-            p.setPen(QColor("#9CA3AF"))
+            p.setPen(QColor(_c("tenue", "#9CA3AF")))
             p.drawText(self.rect(), Qt.AlignCenter, "Cargando fotograma...")
             return
         p.drawPixmap(self._area(), self.imagen)
@@ -80,9 +101,10 @@ class SelectorCamara(QWidget):
             r = self._a_pantalla(self.rect_video)
             p.fillRect(self._area(), QColor(0, 0, 0, 110))          # oscurece todo...
             p.drawPixmap(r, self.imagen, QRect(*map(int, self.rect_video)))  # ...menos la camara
-            p.setPen(QPen(QColor("#22D3EE"), 2))
+            color = QColor(_c("acento2", "#22D3EE"))
+            p.setPen(QPen(color, 2))
             p.drawRect(r)
-            p.fillRect(QRect(r.bottomRight() - QPoint(9, 9), r.bottomRight()), QColor("#22D3EE"))
+            p.fillRect(QRect(r.bottomRight() - QPoint(9, 9), r.bottomRight()), color)
             p.drawText(r.topLeft() + QPoint(6, 16), "CÁMARA")
 
     def _zona(self, pos):
@@ -183,9 +205,9 @@ class EditorClip(QDialog):
         self.preview = QLabel("Vista previa")
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setFixedSize(360, 640)
-        self.preview.setStyleSheet("background:#000; border-radius:10px;")
+        self.preview.setStyleSheet("background:#000; border-radius:12px; color:#888;")
         izq.addWidget(self.preview)
-        b = QPushButton("🔄 Actualizar vista previa")
+        b = _boton("Actualizar vista previa", "refresh-cw")
         b.clicked.connect(self.actualizar_preview)
         izq.addWidget(b)
         izq.addStretch()
@@ -194,9 +216,9 @@ class EditorClip(QDialog):
         # --- pestanas ---
         der = QVBoxLayout()
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._tab_subtitulos(), "✏️ Subtítulos")
-        self.tabs.addTab(self._tab_estilo(), "🎨 Estilo")
-        self.tabs.addTab(self._tab_camara(), "📷 Cámara")
+        self.tabs.addTab(self._tab_subtitulos(), _ic("captions"), "Subtítulos")
+        self.tabs.addTab(self._tab_estilo(), _ic("palette"), "Estilo")
+        self.tabs.addTab(self._tab_camara(), _ic("camera"), "Cámara")
         self.tabs.currentChanged.connect(self._cambio_tab)
         der.addWidget(self.tabs, 1)
 
@@ -208,8 +230,7 @@ class EditorClip(QDialog):
         b = QPushButton("Cancelar")
         b.clicked.connect(self.reject)
         fila.addWidget(b)
-        b = QPushButton("💾 Guardar y renderizar")
-        b.setObjectName("principal")
+        b = _boton("Guardar y renderizar", "save", "principal")
         b.clicked.connect(self._guardar)
         fila.addWidget(b)
         der.addLayout(fila)
@@ -243,9 +264,10 @@ class EditorClip(QDialog):
         v.addWidget(self.tabla, 1)
 
         fila = QHBoxLayout()
-        for texto, fn in (("+ Agregar", self._nueva_fila), ("− Quitar", self._quitar_fila),
-                          ("⤓ Unir con la siguiente", self._unir_filas)):
-            b = QPushButton(texto)
+        for texto, icono, fn in (("Agregar", "plus", self._nueva_fila),
+                                 ("Quitar", "minus", self._quitar_fila),
+                                 ("Unir con la siguiente", "merge", self._unir_filas)):
+            b = _boton(texto, icono)
             b.clicked.connect(fn)
             fila.addWidget(b)
         fila.addStretch()
@@ -255,7 +277,7 @@ class EditorClip(QDialog):
         fila.addWidget(QLabel("Palabras por subtítulo:"))
         self.palabras = QSpinBox(minimum=1, maximum=10, value=int(self.estilo.get("palabras", 3)))
         fila.addWidget(self.palabras)
-        self.btn_redividir = QPushButton("↻ Volver a dividir desde la transcripción")
+        self.btn_redividir = _boton("Volver a dividir desde la transcripción", "rotate-ccw")
         self.btn_redividir.clicked.connect(self._redividir)
         self.btn_redividir.setEnabled(Path(self.datos.get("transcripcion", "")).is_file())
         self.btn_redividir.setToolTip("Rehace los subtítulos de este clip con N palabras cada uno.\n"
@@ -341,7 +363,7 @@ class EditorClip(QDialog):
         self.fuente.setMaxVisibleItems(18)
         incluidas = list(render.fuentes_incluidas())
         for fam in incluidas:
-            self.fuente.addItem(f"★ {fam}", fam)
+            self.fuente.addItem(_ic("star", "acento", 14), fam, fam)
             self.fuente.setItemData(self.fuente.count() - 1, QFont(fam, 13), Qt.FontRole)
         self.fuente.insertSeparator(self.fuente.count())
         for fam in QFontDatabase.families():
@@ -350,7 +372,7 @@ class EditorClip(QDialog):
                 self.fuente.setItemData(self.fuente.count() - 1, QFont(fam, 13), Qt.FontRole)
         idx = self.fuente.findData(e["fuente"])
         self.fuente.setCurrentIndex(max(idx, 0))
-        form.addRow("Fuente  (★ = incluidas)", self.fuente)
+        form.addRow("Fuente", self.fuente)
 
         self.tamano = QSpinBox(minimum=20, maximum=220, value=int(e["tamano"]), suffix=" px")
         form.addRow("Tamaño", self.tamano)
@@ -391,13 +413,14 @@ class EditorClip(QDialog):
                                             "borde_color": "#8B5CF6", "borde": 7, "sombra": 0}),
                                ("Cómic", {"fuente": "Bangers", "color": "#22D3EE",
                                           "borde_color": "#000000", "borde": 7, "sombra": 4})):
-            b = QPushButton(nombre)
+            b = _boton(nombre)
             b.clicked.connect(lambda _=False, p=preset: self._aplicar_preset(p))
             fila.addWidget(b)
         fila.addStretch()
         form.addRow("Estilos rápidos", fila)
 
-        self.btn_default = QPushButton("⭐ Usar este estilo para los próximos proyectos")
+        self.btn_default = _boton("Usar este estilo para los próximos proyectos", "star", "secundario",
+                                  "acento")
         form.addRow("", self.btn_default)
 
         for señal in (self.fuente.currentIndexChanged, self.tamano.valueChanged,
@@ -448,7 +471,7 @@ class EditorClip(QDialog):
         self.selector.cambio.connect(self._camara_cambio)
         v.addWidget(self.selector, 1)
         fila = QHBoxLayout()
-        b = QPushButton("🔍 Detectar automáticamente")
+        b = _boton("Detectar automáticamente", "scan-face")
         b.clicked.connect(self._detectar)
         fila.addWidget(b)
         self.lbl_cam = QLabel()

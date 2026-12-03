@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -177,6 +177,9 @@ class Opciones:
     usar_gpu: bool = True
     pista_voz: int = 0           # pista de audio para ANALIZAR (OBS: tu micro en otra pista)
     filtrar_ruido: bool = True   # descartar frases dudosas (audio del juego, musica)
+    ignorar_musica: bool = True  # no hacer clips donde suena una cancion (intros, outros)
+    saltar_inicio_min: int = 0   # ignorar los primeros N minutos ("empezamos pronto")
+    saltar_final_min: int = 0    # ignorar los ultimos N minutos (despedida)
     estilo: dict = field(default_factory=dict)
     carpeta_salida: Path = field(default_factory=carpeta_salida_default)
 
@@ -196,6 +199,58 @@ def segmento_confiable(seg) -> bool:
     if ALUCINACIONES.search(sin_acentos(seg.text.strip())):
         return False
     return True
+
+
+def _mmss(seg):
+    return f"{int(seg // 60)}:{int(seg % 60):02}"
+
+
+def _tramos(mascara):
+    """[F,T,T,F,T] -> [(1,3), (4,5)]"""
+    tramos, inicio = [], None
+    for i, v in enumerate(list(mascara) + [False]):
+        if v and inicio is None:
+            inicio = i
+        elif not v and inicio is not None:
+            tramos.append((inicio, i))
+            inicio = None
+    return tramos
+
+
+def detectar_musica(datos: "np.ndarray", sr: int, min_duracion=15) -> "np.ndarray":
+    """
+    Devuelve un arreglo booleano por segundo: True = ahi suena MUSICA, no una persona hablando.
+
+    Idea (Low Energy Ratio, Scheirer & Slaney 1997):
+      La voz tiene micro-pausas entre silabas y palabras: muchos "pedacitos" de 20 ms
+      quedan muy por debajo del volumen promedio. La musica suena continua: casi ninguno.
+      Contamos que fraccion de pedacitos esta por debajo de la mitad del promedio.
+        voz    -> 30% a 60% de pedacitos bajos
+        musica -> menos de 12%
+    Solo marcamos tramos largos (>= 15 s): una intro o una cancion, no un ruido suelto.
+    """
+    marco = sr // 50                                  # pedacitos de 20 ms
+    n = len(datos) // marco
+    if n < 100:
+        return np.zeros(len(datos) // sr, dtype=bool)
+    rms = np.sqrt((datos[: n * marco].astype(np.float32).reshape(n, marco) ** 2).mean(axis=1))
+    segundos = n // 50
+    rms = rms[: segundos * 50].reshape(segundos, 50)
+    # ventana de 3 s alrededor de cada segundo (mas estable que 1 s)
+    ventana = np.concatenate([np.roll(rms, k, axis=0) for k in (-1, 0, 1)], axis=1)
+    promedio = ventana.mean(axis=1, keepdims=True)
+    ler = (ventana < 0.5 * promedio).mean(axis=1)
+    piso = np.percentile(rms.mean(axis=1), 10) * 3 + 1     # silencio no cuenta como musica
+    musica = (ler < 0.12) & (rms.mean(axis=1) > piso)
+    # suavizar: mayoria en ventanas de 9 s
+    k = 9
+    suave = np.convolve(musica.astype(float), np.ones(k) / k, mode="same") > 0.5
+    # quedarnos solo con tramos largos
+    resultado = np.zeros_like(suave)
+    for a, b in _tramos(suave):
+        if b - a >= min_duracion:
+            resultado[a:b] = True
+    return resultado
 
 
 def pistas_audio(video) -> list[dict]:
@@ -336,6 +391,19 @@ class Motor:
             raise ErrorClipeador("El video es demasiado corto o no tiene audio.")
         bloques = datos[: segundos * sr].astype(np.float32).reshape(segundos, sr)
         volumen = 20 * np.log10(np.sqrt((bloques ** 2).mean(axis=1)) + 1e-6)
+
+        self.musica = np.zeros(segundos, dtype=bool)
+        # con la pista del micro (OBS) no hace falta: ahi no hay musica
+        if self.o.ignorar_musica and self.o.pista_voz == 0:
+            m = detectar_musica(datos, sr)[:segundos]
+            self.musica[: len(m)] = m
+            if self.musica.mean() > 0.6:
+                self.avisar(20, "El detector de música marcó más del 60% del video; parece un "
+                                "error (¿juego con música fuerte?), así que se desactiva.")
+                self.musica[:] = False
+            elif self.musica.any():
+                self.avisar(20, "Música detectada (se ignora): " + ", ".join(
+                    f"{_mmss(a)}–{_mmss(b)}" for a, b in _tramos(self.musica)))
         self.avisar(20, f"Duracion: {segundos // 60} min {segundos % 60} s")
         return wav, volumen
 
@@ -490,7 +558,22 @@ class Motor:
         self.avisar(76, "Buscando los mejores momentos...")
         puntaje = self.puntaje_por_segundo(transcripcion, volumen,
                                            self.actividad_chat(chat, len(volumen)))
+        puntaje_real = puntaje.copy()   # para el reporte (sin las zonas prohibidas)
+        # zonas prohibidas: musica, inicio y final -> puntaje muy negativo (nunca se eligen)
+        prohibido = np.zeros(len(puntaje), dtype=bool)
+        prohibido[: len(self.musica)] |= self.musica[: len(puntaje)]
+        prohibido[: self.o.saltar_inicio_min * 60] = True
+        if self.o.saltar_final_min:
+            prohibido[-self.o.saltar_final_min * 60:] = True
+        if prohibido.all():
+            raise ErrorClipeador("Con las zonas ignoradas (música, inicio y final) no queda "
+                                 "nada del video para buscar clips. Revisa esas opciones.")
+        puntaje[prohibido] = -abs(puntaje).max() - 1
         momentos = self.elegir_momentos(puntaje, self.o.duracion, self.o.clips)
+        # frases dentro de zonas prohibidas (letra de canciones, intro) no van a subtitulos ni texto
+        ultimo = len(prohibido) - 1
+        trans_clips = [t for t in transcripcion
+                       if not prohibido[min(int((t["inicio"] + t["fin"]) / 2), ultimo)]]
         if not momentos:
             raise ErrorClipeador("No se encontraron momentos destacados en este video.")
 
@@ -515,8 +598,13 @@ class Motor:
             self._revisar()
             self.avisar(78 + 22 * (i - 1) / len(momentos), f"Creando clip {i} de {len(momentos)}...")
             ini, fin = self.ajustar_a_frases(ini, fin, transcripcion)
+            # el ajuste a frases no debe "meterse" otra vez a una zona prohibida (musica, intro)
+            while ini < fin - 5 and prohibido[min(int(ini), len(prohibido) - 1)]:
+                ini = float(int(ini) + 1)
+            while fin > ini + 5 and prohibido[min(int(fin) - 1, len(prohibido) - 1)]:
+                fin = float(int(fin) - 1)
             archivo = proyecto / f"clip_{i:02}_{int(ini // 60):02}m{int(ini % 60):02}s.mp4"
-            subs = (render.dividir_subtitulos(transcripcion, ini, fin, estilo["palabras"])
+            subs = (render.dividir_subtitulos(trans_clips, ini, fin, estilo["palabras"])
                     if self.o.subtitulos else [])
             try:
                 render.renderizar_clip(video, ini, fin, archivo, diseno, subs, estilo, dims, pista_audio=0)
@@ -528,8 +616,8 @@ class Motor:
                 "fin_s": round(fin, 2),
                 "inicio": f"{int(ini // 3600)}:{int(ini % 3600 // 60):02}:{int(ini % 60):02}",
                 "duracion_s": round(fin - ini, 1),
-                "puntaje": round(float(puntaje[int(ini):int(fin)].sum()), 1),
-                "lo_que_dices": " ".join(s["texto"] for s in transcripcion
+                "puntaje": round(float(puntaje_real[int(ini):int(fin)].sum()), 1),
+                "lo_que_dices": " ".join(s["texto"] for s in trans_clips
                                          if s["fin"] > ini and s["inicio"] < fin)[:400],
                 "subtitulos": subs,
             })
