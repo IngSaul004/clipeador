@@ -27,12 +27,13 @@ def main():
     p.add_argument("--formato", default="camara", choices=["camara", "completo", "horizontal"],
                    help="camara = webcam arriba + juego (si detecta webcam)")
     p.add_argument("--sin-subtitulos", action="store_true")
+    p.add_argument("--cpu", action="store_true", help="No usar la GPU aunque este activada")
     p.add_argument("--salida", default=str(carpeta_salida_default()))
     a = p.parse_args()
 
     opciones = Opciones(fuente=a.fuente, clips=a.clips, duracion=a.duracion,
                         modelo=a.modelo, idioma=a.idioma, formato=a.formato,
-                        subtitulos=not a.sin_subtitulos, carpeta_salida=Path(a.salida))
+                        subtitulos=not a.sin_subtitulos, usar_gpu=not a.cpu, carpeta_salida=Path(a.salida))
     try:
         carpeta = Motor(opciones).ejecutar()
     except ErrorClipeador as e:

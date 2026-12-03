@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -52,7 +52,7 @@ PESO_VOZ = 1.0
 PESO_AUDIO = 0.6
 PESO_CHAT = 1.2
 
-MODELOS_WHISPER = ["tiny", "base", "small", "medium", "large-v3"]
+MODELOS_WHISPER = ["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +124,7 @@ class Opciones:
     idioma: str = "es"
     formato: str = "camara"      # "camara" | "completo" | "horizontal" (ver render.FORMATOS)
     subtitulos: bool = True
+    usar_gpu: bool = True
     estilo: dict = field(default_factory=dict)
     carpeta_salida: Path = field(default_factory=carpeta_salida_default)
 
@@ -259,19 +260,25 @@ class Motor:
             self.avisar(75, "Usando transcripcion guardada.")
             return json.loads(cache.read_text(encoding="utf-8"))
 
-        from faster_whisper import WhisperModel
+        import gpu as gpu_nvidia
+        gpu_nvidia.configurar()      # antes de importar ctranslate2: que encuentre las DLL de CUDA
         import ctranslate2
 
-        gpu = ctranslate2.get_cuda_device_count() > 0
+        usar_gpu = self.o.usar_gpu and ctranslate2.get_cuda_device_count() > 0
+        if usar_gpu and os.name == "nt" and not gpu_nvidia.instalada():
+            self.avisar(21, "Tienes tarjeta NVIDIA pero la GPU no está activada. "
+                            "Usa el botón '⚡ Activar GPU' para transcribir mucho más rápido. "
+                            "Por ahora se usa CPU...")
+            usar_gpu = False
         try:
-            resultado = self._transcribir_con("cuda" if gpu else "cpu", wav, duracion)
+            resultado = self._transcribir_con("cuda" if usar_gpu else "cpu", wav, duracion)
         except Cancelado:
             raise
         except Exception as e:
-            if not gpu:
+            if not usar_gpu:
                 raise ErrorClipeador(f"Whisper fallo: {e}")
-            # Hay tarjeta NVIDIA pero faltan librerias CUDA/cuDNN: seguimos con CPU
-            self.avisar(21, "La GPU no esta lista (faltan librerias CUDA). Usando CPU...")
+            # la GPU fallo (driver viejo, DLL danada...): seguimos con CPU y mostramos el motivo
+            self.avisar(21, f"La GPU falló ({type(e).__name__}: {str(e)[:200]}). Usando CPU...")
             resultado = self._transcribir_con("cpu", wav, duracion)
         cache.write_text(json.dumps(resultado, ensure_ascii=False, indent=1), encoding="utf-8")
         self.avisar(75, f"Transcripcion lista: {len(resultado)} frases.")

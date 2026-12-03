@@ -1,15 +1,15 @@
-## Clipeador v1.1.0
+## Clipeador v1.2.0
 
-### 📷 Webcam arriba del clip
-- La app detecta automáticamente tu webcam en el directo y arma el clip vertical con **la cámara arriba y el juego abajo**.
-- Si no la encuentra (o la recorta mal), la marcas a mano en **Editar clip → Cámara**.
+### ⚡ Aceleración con GPU NVIDIA
+- Nuevo botón **⚡ Activar GPU** en el panel de la izquierda (aparece si tienes tarjeta NVIDIA).
+- Descarga una sola vez las librerías oficiales de NVIDIA (cuBLAS 12 y cuDNN 9, ~1.3 GB) y verifica que lleguen completas.
+- Compatible con la serie **RTX 50** (5070, 5080, 5090) y anteriores.
+- La transcripción pasa de decenas de minutos a pocos minutos.
+- Casilla **Usar GPU** para apagarla si la necesitas para otra cosa (por ejemplo, mientras juegas).
 
-### ✏️ Editor de clips
-- Edita el texto y los tiempos de cada subtítulo, agrega, quita o une frases.
-- Cambia **fuente, tamaño, colores, borde, sombra, mayúsculas y altura**, con vista previa.
-- 5 fuentes incluidas (Anton, Bangers, Bungee, Luckiest Guy, Poppins) + todas las de tu Windows.
-- Estilos rápidos: Clásico, Gamer amarillo, Impacto y Cómic.
-- Subtítulos más cortos y exactos: ahora se sincronizan palabra por palabra.
+### 🧠 Nuevo modelo: large-v3-turbo
+- Casi la precisión de `large-v3`, mucho más rápido. Recomendado si activaste la GPU.
 
-### 🔄 Actualizaciones automáticas
-- Al abrir, la app revisa si hay una versión nueva y te avisa. Un clic y se actualiza sola (instalada o portable).
+### 🔧 Mejoras
+- Si la GPU falla, el registro ahora muestra el motivo exacto y continúa con CPU.
+- Aviso si tu driver de NVIDIA es demasiado viejo (se necesita 570 o más nuevo).

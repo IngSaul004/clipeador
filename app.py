@@ -11,6 +11,7 @@ hilo aparte. Si lo hiciera en el hilo principal, la ventana se congelaria
 import json
 import os
 import shutil
+import threading
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
 
 import actualizador
 import editor
+import gpu
 import motor
 import render
 from motor import (APP_AUTOR, APP_NOMBRE, APP_VERSION, MODELOS_WHISPER, Cancelado,
@@ -297,6 +299,84 @@ class Ventana(QMainWindow):
         if "--sin-actualizar" not in sys.argv:
             QTimer.singleShot(2500, self.actualizador.buscar)
         self._para_actualizar = False
+        QTimer.singleShot(0, self._revisar_gpu)
+
+    # -----------------------------------------------------------------------
+    # GPU NVIDIA
+    # -----------------------------------------------------------------------
+    def _revisar_gpu(self):
+        self.info_gpu = gpu.info_gpu()
+        if not self.info_gpu:
+            self.lbl_gpu.setText("Aceleración: CPU (no se detectó tarjeta NVIDIA)")
+            return
+        nombre = self.info_gpu["nombre"].replace("NVIDIA GeForce ", "")
+        if gpu.instalada():
+            self.lbl_gpu.setText(f"⚡ GPU lista: {nombre}")
+            self.lbl_gpu.setStyleSheet(f"color: {CIAN};")
+            self.chk_gpu.show()
+            self.btn_gpu.hide()
+        else:
+            self.lbl_gpu.setText(f"⚡ {nombre} detectada, falta activarla")
+            self.btn_gpu.show()
+
+    def _activar_gpu(self):
+        problema = gpu.problema_driver(self.info_gpu or {})
+        if problema:
+            QMessageBox.warning(self, APP_NOMBRE, problema)
+            return
+        if self.hilo:
+            QMessageBox.information(self, APP_NOMBRE, "Espera a que terminen los clips actuales.")
+            return
+        total_gb = gpu.TAMANO_TOTAL / 1024 ** 3
+        if QMessageBox.question(
+                self, "Activar GPU",
+                f"Se descargarán {total_gb:.1f} GB de librerías oficiales de NVIDIA "
+                "(cuBLAS 12 y cuDNN 9) desde PyPI.\n\n"
+                "Solo se hace una vez y después la transcripción será varias veces más rápida.\n"
+                "Necesitas ~4 GB libres en disco. ¿Continuar?") != QMessageBox.Yes:
+            return
+        self._gpu_cancelar = threading.Event()
+        self._gpu_dialogo = QProgressDialog("Preparando descarga...", "Cancelar", 0, 100, self)
+        self._gpu_dialogo.setWindowTitle("Activando GPU")
+        self._gpu_dialogo.setWindowModality(Qt.WindowModal)
+        self._gpu_dialogo.setMinimumDuration(0)
+        self._gpu_dialogo.setMinimumWidth(420)
+        self._gpu_dialogo.canceled.connect(self._gpu_cancelar.set)
+        self._gpu_hilo = QThread(self)
+        self._gpu_tarea = TareaFondo(lambda avisar: gpu.instalar(avisar, self._gpu_cancelar))
+        self._gpu_tarea.moveToThread(self._gpu_hilo)
+        self._gpu_hilo.started.connect(self._gpu_tarea.correr)
+        self._gpu_tarea.progreso.connect(self._gpu_progreso)
+        self._gpu_tarea.terminado.connect(self._gpu_fin)
+        self._gpu_tarea.fallo.connect(self._gpu_fin)
+        self._gpu_hilo.start()
+
+    def _gpu_progreso(self, hecho_mb, total_mb, msg):
+        self._gpu_dialogo.setMaximum(total_mb)
+        self._gpu_dialogo.setValue(min(hecho_mb, total_mb - 1))
+        self._gpu_dialogo.setLabelText(f"{msg}\n{hecho_mb} de {total_mb} MB")
+
+    def _gpu_fin(self, error: str = ""):
+        self._gpu_hilo.quit()
+        self._gpu_hilo.wait()
+        self._gpu_dialogo.close()
+        self._gpu_hilo = self._gpu_tarea = None
+        cancelado = self._gpu_cancelar.is_set()
+        self._revisar_gpu()
+        if cancelado:
+            self.estado.setText("Activación de GPU cancelada (lo descargado se reutiliza si reintentas).")
+        elif error:
+            QMessageBox.warning(self, APP_NOMBRE, f"No se pudo activar la GPU:\n{error}")
+        else:
+            msg = "¡GPU activada! Ahora Whisper usará tu tarjeta NVIDIA."
+            if self.modelo.currentText() in ("tiny", "base", "small"):
+                if QMessageBox.question(
+                        self, APP_NOMBRE, msg + "\n\nCon GPU puedes usar el modelo "
+                        "'large-v3-turbo', mucho más preciso y aun así rápido. ¿Cambiar a ese?"
+                ) == QMessageBox.Yes:
+                    self.modelo.setCurrentText("large-v3-turbo")
+            else:
+                QMessageBox.information(self, APP_NOMBRE, msg)
 
     def _hay_actualizacion(self, info):
         manual = self.actualizador._manual
@@ -386,6 +466,23 @@ class Ventana(QMainWindow):
         g.addWidget(self.formato, 4, 1)
         g.addWidget(self.subtitulos, 5, 0, 1, 2)
         v.addLayout(g)
+
+        # --- aceleracion por GPU ---
+        fila = QHBoxLayout()
+        self.lbl_gpu = etiqueta("Revisando tarjeta de video...", "tenue")
+        self.lbl_gpu.setWordWrap(True)
+        fila.addWidget(self.lbl_gpu, 1)
+        self.chk_gpu = QCheckBox("Usar GPU")
+        self.chk_gpu.setChecked(True)
+        self.chk_gpu.hide()
+        fila.addWidget(self.chk_gpu)
+        self.btn_gpu = QPushButton("⚡ Activar GPU")
+        self.btn_gpu.setToolTip("Descarga las librerías oficiales de NVIDIA (cuBLAS y cuDNN)\n"
+                                "para que Whisper use tu tarjeta. Solo se hace una vez.")
+        self.btn_gpu.clicked.connect(self._activar_gpu)
+        self.btn_gpu.hide()
+        fila.addWidget(self.btn_gpu)
+        v.addLayout(fila)
 
         fila = QHBoxLayout()
         self.lbl_salida = etiqueta("", "tenue")
@@ -552,6 +649,7 @@ class Ventana(QMainWindow):
         self.modelo.setCurrentText(a.value("modelo", "small"))
         self.idioma.setCurrentText(a.value("idioma", "es"))
         self.formato.setCurrentIndex(max(self.formato.findData(a.value("formato", "camara")), 0))
+        self.chk_gpu.setChecked(a.value("usar_gpu", "true") in ("true", True))
         self.subtitulos.setChecked(a.value("subtitulos", "true") in ("true", True))
         self.lbl_salida.setText(f"Guardar en: {self._carpeta_salida()}")
 
@@ -562,6 +660,7 @@ class Ventana(QMainWindow):
         a.setValue("modelo", self.modelo.currentText())
         a.setValue("idioma", self.idioma.currentText())
         a.setValue("formato", self.formato.currentData())
+        a.setValue("usar_gpu", "true" if self.chk_gpu.isChecked() else "false")
         a.setValue("subtitulos", "true" if self.subtitulos.isChecked() else "false")
 
     def _elegir_archivo(self):
@@ -594,7 +693,8 @@ class Ventana(QMainWindow):
             fuente=fuente, clips=self.n_clips.value(), duracion=self.duracion.value(),
             modelo=self.modelo.currentText(), idioma=self.idioma.currentText(),
             formato=self.formato.currentData(), subtitulos=self.subtitulos.isChecked(),
-            estilo=self._estilo_default(), carpeta_salida=self._carpeta_salida())
+            estilo=self._estilo_default(), carpeta_salida=self._carpeta_salida(),
+            usar_gpu=self.chk_gpu.isChecked())
 
         self.registro.clear()
         self._trabajando(True)
@@ -927,6 +1027,7 @@ def autoprueba() -> int:
         "OpenCV detector de caras": _probar_detector,
         "fuentes incluidas": _probar_fuentes,
         "HTTPS (actualizaciones)": _probar_https,
+        "GPU NVIDIA (informativo)": lambda: gpu.info_gpu() or "sin tarjeta NVIDIA (normal en CI)",
     }
     for nombre, f in pruebas.items():
         try:

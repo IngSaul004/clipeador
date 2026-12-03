@@ -29,6 +29,17 @@ Ve a **[Releases](../../releases)** y elige una opción:
 
 > La primera vez que generes clips se descarga el modelo de IA (~500 MB con `small`). Después ya no.
 
+## Usar tu tarjeta NVIDIA (GPU)
+
+Si tienes tarjeta NVIDIA, en el panel izquierdo aparece **⚡ Activar GPU**. Descarga una vez
+las librerías oficiales de NVIDIA (~1.3 GB) y Whisper transcribe varias veces más rápido.
+
+- Requisito: driver de NVIDIA **570 o más nuevo** (para RTX 50 es obligatorio).
+- Con GPU usa el modelo **large-v3-turbo**: mucho más preciso que `small` y aún rápido.
+
+¿Por qué no vienen incluidas? Pesan más que la app completa y la mayoría de usuarios no
+tienen NVIDIA. Descargarlas solo cuando se necesitan mantiene la app ligera para todos.
+
 ## Cómo funciona por dentro
 
 ```
@@ -37,6 +48,7 @@ render.py       → CÓMO se ve: detectar webcam, diseño vertical, subtítulos 
 app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
 editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
 actualizador.py → revisa GitHub Releases, descarga e instala versiones nuevas.
+gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
 clipeador.py    → la misma lógica, pero desde la terminal.
 ```
 
