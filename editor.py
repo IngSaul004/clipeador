@@ -366,12 +366,15 @@ class EditorClip(QDialog):
         self.negrita.setChecked(bool(e["negrita"]))
         self.mayus = QCheckBox("TODO EN MAYÚSCULAS")
         self.mayus.setChecked(bool(e["mayusculas"]))
+        self.censurar = QCheckBox("Censurar groserías en el texto (p**a). El audio no cambia.")
+        self.censurar.setChecked(bool(e.get("censurar", False)))
         fila = QHBoxLayout()
         fila.setSpacing(24)
         fila.addWidget(self.negrita)
         fila.addWidget(self.mayus)
         fila.addStretch()
         form.addRow("", fila)
+        form.addRow("", self.censurar)
         self.altura = QSlider(Qt.Horizontal, minimum=10, maximum=97, value=int(e["altura"] * 100))
         fila = QHBoxLayout()
         fila.addWidget(QLabel("arriba"))
@@ -399,7 +402,7 @@ class EditorClip(QDialog):
 
         for señal in (self.fuente.currentIndexChanged, self.tamano.valueChanged,
                       self.borde.valueChanged, self.sombra.valueChanged, self.negrita.toggled,
-                      self.mayus.toggled, self.altura.valueChanged, self.color.cambio,
+                      self.mayus.toggled, self.censurar.toggled, self.altura.valueChanged, self.color.cambio,
                       self.borde_color.cambio):
             señal.connect(lambda *_: self._timer.start())
         return w
@@ -419,7 +422,7 @@ class EditorClip(QDialog):
             "borde_color": self.borde_color.color, "borde": self.borde.value(),
             "sombra": self.sombra.value(), "negrita": self.negrita.isChecked(),
             "mayusculas": self.mayus.isChecked(), "altura": self.altura.value() / 100,
-            "palabras": self.palabras.value(),
+            "palabras": self.palabras.value(), "censurar": self.censurar.isChecked(),
         }
 
     # -----------------------------------------------------------------------

@@ -465,7 +465,22 @@ class Ventana(QMainWindow):
         g.addWidget(etiqueta("Formato", "tenue"), 4, 0)
         g.addWidget(self.formato, 4, 1)
         g.addWidget(self.subtitulos, 5, 0, 1, 2)
+        self.filtrar = QCheckBox("Ignorar audio del juego / ruido")
+        self.filtrar.setToolTip("Descarta frases que Whisper no está seguro de que dijiste tú:\n"
+                                "música, efectos, voces del juego, alucinaciones.")
+        g.addWidget(self.filtrar, 6, 0, 1, 2)
+        self.lbl_pista = etiqueta("Pista de tu voz", "tenue")
+        self.pista = QComboBox()
+        self.pista.setToolTip("Si grabaste con OBS usando pistas separadas, elige la pista donde\n"
+                              "SOLO está tu micrófono. El clip final usa la pista 1 (mezcla completa).")
+        g.addWidget(self.lbl_pista, 7, 0)
+        g.addWidget(self.pista, 7, 1)
+        self.lbl_pista.hide()
+        self.pista.hide()
         v.addLayout(g)
+        self._timer_pistas = QTimer(self, singleShot=True, interval=400)
+        self._timer_pistas.timeout.connect(self._revisar_pistas)
+        self.entrada.textChanged.connect(lambda *_: self._timer_pistas.start())
 
         # --- aceleracion por GPU ---
         fila = QHBoxLayout()
@@ -650,6 +665,7 @@ class Ventana(QMainWindow):
         self.idioma.setCurrentText(a.value("idioma", "es"))
         self.formato.setCurrentIndex(max(self.formato.findData(a.value("formato", "camara")), 0))
         self.chk_gpu.setChecked(a.value("usar_gpu", "true") in ("true", True))
+        self.filtrar.setChecked(a.value("filtrar", "true") in ("true", True))
         self.subtitulos.setChecked(a.value("subtitulos", "true") in ("true", True))
         self.lbl_salida.setText(f"Guardar en: {self._carpeta_salida()}")
 
@@ -661,6 +677,9 @@ class Ventana(QMainWindow):
         a.setValue("idioma", self.idioma.currentText())
         a.setValue("formato", self.formato.currentData())
         a.setValue("usar_gpu", "true" if self.chk_gpu.isChecked() else "false")
+        a.setValue("filtrar", "true" if self.filtrar.isChecked() else "false")
+        if self.pista.isVisible():
+            a.setValue("pista_voz", self.pista.currentData())
         a.setValue("subtitulos", "true" if self.subtitulos.isChecked() else "false")
 
     def _elegir_archivo(self):
@@ -669,6 +688,28 @@ class Ventana(QMainWindow):
             "Videos (*.mp4 *.mkv *.mov *.flv *.webm *.ts);;Todos (*.*)")
         if ruta:
             self.entrada.setText(ruta)
+
+    def _revisar_pistas(self):
+        """Si el archivo tiene varias pistas de audio (OBS), deja elegir la de tu voz."""
+        ruta = Path(self.entrada.text().strip().strip('"'))
+        pistas = motor.pistas_audio(ruta) if ruta.is_file() else []
+        visible = len(pistas) > 1
+        self.lbl_pista.setVisible(visible)
+        self.pista.setVisible(visible)
+        if not visible:
+            return
+        self.pista.clear()
+        for p in pistas:
+            nombre = f"Pista {p['indice'] + 1}"
+            if p["titulo"]:
+                nombre += f" – {p['titulo']}"
+            self.pista.addItem(nombre, p["indice"])
+        # por defecto: la ultima que usaste, o la pista 2 (lo comun en OBS: micro en la 2)
+        guardada = int(self.ajustes.value("pista_voz", 1))
+        self.pista.setCurrentIndex(min(guardada, len(pistas) - 1))
+        self.registro.appendPlainText(
+            f"Este video tiene {len(pistas)} pistas de audio. Elige en 'Pista de tu voz' la que "
+            "tiene SOLO tu micrófono; el clip conservará el audio completo.")
 
     def _elegir_salida(self):
         d = QFileDialog.getExistingDirectory(self, "Carpeta para guardar clips",
@@ -694,7 +735,8 @@ class Ventana(QMainWindow):
             modelo=self.modelo.currentText(), idioma=self.idioma.currentText(),
             formato=self.formato.currentData(), subtitulos=self.subtitulos.isChecked(),
             estilo=self._estilo_default(), carpeta_salida=self._carpeta_salida(),
-            usar_gpu=self.chk_gpu.isChecked())
+            usar_gpu=self.chk_gpu.isChecked(), filtrar_ruido=self.filtrar.isChecked(),
+            pista_voz=self.pista.currentData() if self.pista.isVisible() else 0)
 
         self.registro.clear()
         self._trabajando(True)

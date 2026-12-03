@@ -29,6 +29,29 @@ Ve a **[Releases](../../releases)** y elige una opción:
 
 > La primera vez que generes clips se descarga el modelo de IA (~500 MB con `small`). Después ya no.
 
+## Separar tu voz del audio del juego (OBS)
+
+Si el audio del juego y tu voz van mezclados, Whisper transcribe también al juego. La solución
+definitiva es grabar tu micrófono en una **pista aparte**:
+
+1. OBS → **Ajustes → Salida** → modo **Avanzado** → pestaña **Grabación** → marca las pistas **1 y 2**.
+2. En el mezclador: ⚙️ → **Propiedades de audio avanzadas**:
+   - **Micrófono**: pistas 1 y 2 ✅
+   - **Audio del escritorio / juego**: solo pista 1 ✅ (pista 2 ❌)
+3. Graba como siempre. La pista 1 tiene todo y la pista 2 solo tu voz.
+4. En Clipeador abre la grabación y en **Pista de tu voz** elige la pista 2.
+
+El directo no cambia (OBS transmite la pista 1). La app analiza la pista 2 y los clips salen con la 1.
+
+Para VODs descargados (una sola pista), deja activado **Ignorar audio del juego / ruido**.
+
+## Groserías
+
+Cuentan como momentos fuertes (lista `GROSERIAS` en `motor.py`, peso en `PESO_GROSERIAS`).
+Según YouTube, decirlas al inicio del video ya no quita monetización, pero **en el título o la
+miniatura sí la limita**, y usarlas en casi todas las frases también. Si un clip lo necesita,
+activa *Censurar groserías en el texto* en el editor.
+
 ## Usar tu tarjeta NVIDIA (GPU)
 
 Si tienes tarjeta NVIDIA, en el panel izquierdo aparece **⚡ Activar GPU**. Descarga una vez

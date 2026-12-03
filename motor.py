@@ -27,25 +27,75 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
 # ---------------------------------------------------------------------------
 PALABRAS_CLAVE = {
-    # emocion / sorpresa
-    "no puede ser": 3, "que paso": 2, "qué pasó": 2, "no manches": 3,
-    "increible": 2, "increíble": 2, "wow": 2, "mira": 1, "miren": 1,
-    "ojo": 1, "cuidado": 2, "noo": 2, "siii": 2, "vamos": 2,
-    "lo logre": 3, "lo logré": 3, "lo logramos": 3,
+    # emocion / sorpresa (se escriben SIN acentos: la comparacion los ignora)
+    "no puede ser": 3, "que paso": 2, "no manches": 3, "increible": 2, "wow": 2,
+    "mira": 1, "miren": 1, "ojo": 1, "cuidado": 2, "noo+": 2, "si+i": 2, "vamos": 2,
+    "lo logre": 3, "lo logramos": 3,
     # risa
-    "jaja": 2, "jajaja": 3, "jsjs": 2,
+    "(ja){2,}": 2, "(js){2,}": 2,
     # momentos tecnicos (servidores / programacion)
-    "funciono": 3, "funcionó": 3, "funciona": 2, "ya quedo": 3, "ya quedó": 3,
-    "error": 1, "se crasheo": 3, "se crasheó": 3, "truco": 2, "secreto": 2,
-    "tutorial": 1, "plugin": 1, "comando": 1, "servidor": 1, "configurar": 1,
-    "asi se hace": 3, "así se hace": 3, "paso a paso": 2,
+    "funciono": 3, "funciona": 2, "ya quedo": 3, "error": 1, "se crasheo": 3,
+    "truco": 2, "secreto": 2, "tutorial": 1, "plugin": 1, "comando": 1, "servidor": 1,
+    "configurar": 1, "asi se hace": 3, "paso a paso": 2,
 }
+
+# Groserias: en los directos son de los momentos con mas reaccion, valen mucho.
+# Se usan raices con \\w* para atrapar variantes: "chingon", "chingada", "chingadera"...
+GROSERIAS = {
+    r"no mam[ae]s+": 4, r"a la verga": 4, r"verg\w*": 3,
+    r"put[oa]s?": 3, r"put[ií]sim\w*": 3, r"pinch[ei]\w*": 2, r"ching\w*": 3,
+    r"cabr[oó]n\w*": 3, r"pendej\w*": 3, r"mierd\w*": 3, r"carajo": 2, r"joder": 2,
+    r"hijo de (tu|su) \w+": 4, r"que pedo": 2, r"culer[oa]s?": 3, r"mamad[ao]s?": 2,
+    r"valio (madre|verga)": 4, r"madrazo\w*": 3, r"ptm": 3, r"ctm": 3, r"alv": 3,
+    r"gue+y|we+y|buey": 0.5,          # "guey" es muletilla: vale poquito
+}
+PESO_GROSERIAS = 1.0   # sube o baja este numero para darles mas o menos importancia
+
+
+def sin_acentos(texto: str) -> str:
+    """'Qué PASÓ güey' -> 'que paso guey' (para comparar sin importar acentos)."""
+    import unicodedata
+    t = unicodedata.normalize("NFD", texto.lower())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn")
+
+
+def _compilar(diccionario, multiplicador=1.0):
+    # \b = limite de palabra: "puta" NO coincide dentro de "computadora"
+    return [(re.compile(rf"\b(?:{sin_acentos(k)})\b"), p * multiplicador)
+            for k, p in diccionario.items()]
+
+
+PATRONES = _compilar(PALABRAS_CLAVE) + _compilar(GROSERIAS, PESO_GROSERIAS)
+PATRONES_GROSERIAS = _compilar(GROSERIAS)
+
+
+def puntos_de_texto(texto: str) -> float:
+    t = sin_acentos(texto)
+    puntos = sum(p * len(r.findall(t)) for r, p in PATRONES)
+    if "!" in texto or "?" in texto:
+        puntos += 0.5
+    return puntos
+
+
+# Frase de ejemplo para Whisper: le "ensena" como hablas para que escriba las groserias
+# y el slang tal cual (sin suavizarlos) y con buena ortografia.
+PROMPT_WHISPER = {
+    "es": "Directo de videojuegos en español de México. ¡No mames, güey! ¿Qué pedo? "
+          "Está bien chingón, pinche juego, ¡a la verga! No manches, jajaja.",
+}
+
+# Alucinaciones tipicas de Whisper cuando solo hay musica o ruido de fondo
+ALUCINACIONES = re.compile(
+    r"subtitulos (realizados|por)|amara\.org|gracias por ver(lo)?( el video)?\.?$|"
+    r"^(\.|\s|musica|\[musica\]|♪)+$", re.IGNORECASE)
+
+
 RISA_CHAT = re.compile(r"(ja){2,}|(js){2,}|xd+|lol|lmao|kek|😂|🤣", re.IGNORECASE)
 
 PESO_VOZ = 1.0
@@ -125,8 +175,39 @@ class Opciones:
     formato: str = "camara"      # "camara" | "completo" | "horizontal" (ver render.FORMATOS)
     subtitulos: bool = True
     usar_gpu: bool = True
+    pista_voz: int = 0           # pista de audio para ANALIZAR (OBS: tu micro en otra pista)
+    filtrar_ruido: bool = True   # descartar frases dudosas (audio del juego, musica)
     estilo: dict = field(default_factory=dict)
     carpeta_salida: Path = field(default_factory=carpeta_salida_default)
+
+
+def segmento_confiable(seg) -> bool:
+    """
+    Whisper da 3 numeros por frase que ayudan a saber si de verdad alguien hablo:
+      no_speech_prob    -> probabilidad de que NO haya voz (0 a 1)
+      avg_logprob       -> que tan seguro esta del texto (0 = muy seguro, -2 = adivinando)
+      compression_ratio -> si el texto se repite mucho ("no no no no no...") sube de 2.4
+    El audio del juego (musica, explosiones, voces lejanas) suele dar valores malos.
+    """
+    if seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.7:
+        return False
+    if seg.avg_logprob < -1.1 or seg.compression_ratio > 2.4:
+        return False
+    if ALUCINACIONES.search(sin_acentos(seg.text.strip())):
+        return False
+    return True
+
+
+def pistas_audio(video) -> list[dict]:
+    """Lista las pistas de audio del archivo (OBS puede grabar hasta 6)."""
+    try:
+        import av
+        with av.open(str(video)) as c:
+            return [{"indice": i, "canales": a.channels,
+                     "titulo": (a.metadata or {}).get("title") or (a.metadata or {}).get("handler_name", "")}
+                    for i, a in enumerate(c.streams.audio)]
+    except Exception:
+        return []
 
 
 def _sin_ventana():
@@ -237,10 +318,15 @@ class Motor:
 
     # -- PASO 2: audio ------------------------------------------------------
     def extraer_audio(self, video: Path, trabajo: Path):
-        wav = trabajo / "audio.wav"
+        pistas = pistas_audio(video)
+        p = self.o.pista_voz
+        if pistas and p >= len(pistas):
+            self.avisar(16, f"El video no tiene pista {p + 1}; se usa la pista 1.")
+            p = self.o.pista_voz = 0
+        wav = trabajo / f"audio_p{p}.wav"
         if not wav.exists():
-            self.avisar(16, "Extrayendo audio...")
-            self._ffmpeg(["-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
+            self.avisar(16, f"Extrayendo audio (pista {p + 1} de {max(len(pistas), 1)})...")
+            self._ffmpeg(["-i", str(video), "-map", f"0:a:{p}", "-vn", "-ac", "1", "-ar", "16000",
                           "-c:a", "pcm_s16le", str(wav)])
         with wave.open(str(wav), "rb") as w:
             sr = w.getframerate()
@@ -255,7 +341,7 @@ class Motor:
 
     # -- PASO 3: transcribir ------------------------------------------------
     def transcribir(self, wav: Path, duracion: int, trabajo: Path):
-        cache = trabajo / f"transcripcion_{self.o.modelo}.json"
+        cache = trabajo / f"transcripcion_{self.o.modelo}_p{self.o.pista_voz}.json"
         if cache.exists():
             self.avisar(75, "Usando transcripcion guardada.")
             return json.loads(cache.read_text(encoding="utf-8"))
@@ -292,11 +378,20 @@ class Motor:
         m = WhisperModel(self.o.modelo, device=dispositivo,
                          compute_type="float16" if dispositivo == "cuda" else "int8",
                          download_root=str(carpeta_datos() / "modelos"))
-        segmentos, _ = m.transcribe(str(wav), language=self.o.idioma, vad_filter=True,
-                                    word_timestamps=True)  # tiempos por palabra = subtitulos exactos
-        resultado, inicio_t = [], time.time()
+        segmentos, _ = m.transcribe(
+            str(wav), language=self.o.idioma,
+            word_timestamps=True,                          # tiempos por palabra = subtitulos exactos
+            initial_prompt=PROMPT_WHISPER.get(self.o.idioma),
+            condition_on_previous_text=False,              # evita que el ruido genere "bucles" de texto
+            vad_filter=True,
+            vad_parameters={"threshold": 0.55, "min_silence_duration_ms": 400, "speech_pad_ms": 250},
+        )
+        resultado, inicio_t, descartadas = [], time.time(), 0
         for s in segmentos:
             self._revisar()
+            if self.o.filtrar_ruido and not segmento_confiable(s):
+                descartadas += 1
+                continue
             resultado.append({
                 "inicio": s.start, "fin": s.end, "texto": s.text.strip(),
                 "palabras": [[round(w.start, 2), round(w.end, 2), w.word.strip()]
@@ -307,6 +402,9 @@ class Motor:
             resta = transcurrido / avance - transcurrido if avance > 0.02 else 0
             eta = f" - faltan ~{int(resta // 60)} min" if resta > 60 else ""
             self.avisar(22 + avance * 53, f"Transcribiendo {avance * 100:.0f}%{eta}")
+        if descartadas:
+            self.avisar(75, f"Se descartaron {descartadas} frases dudosas (audio del juego, "
+                            "música o ruido).")
         return resultado
 
     # -- PASO 4: chat -------------------------------------------------------
@@ -339,10 +437,7 @@ class Motor:
         n = len(volumen)
         voz = np.zeros(n)
         for s in transcripcion:
-            texto = s["texto"].lower()
-            puntos = sum(p for k, p in PALABRAS_CLAVE.items() if k in texto)
-            if "!" in s["texto"] or "?" in s["texto"]:
-                puntos += 0.5
+            puntos = puntos_de_texto(s["texto"])
             a, b = int(s["inicio"]), min(int(math.ceil(s["fin"])), n)
             if puntos and b > a:
                 voz[a:b] += puntos
@@ -424,7 +519,7 @@ class Motor:
             subs = (render.dividir_subtitulos(transcripcion, ini, fin, estilo["palabras"])
                     if self.o.subtitulos else [])
             try:
-                render.renderizar_clip(video, ini, fin, archivo, diseno, subs, estilo, dims)
+                render.renderizar_clip(video, ini, fin, archivo, diseno, subs, estilo, dims, pista_audio=0)
             except render.ErrorRender as e:
                 raise ErrorClipeador(str(e))
             clips.append({
@@ -443,9 +538,11 @@ class Motor:
             "version": 2, "titulo": titulo, "fuente": self.o.fuente,
             "creado": time.strftime("%Y-%m-%d %H:%M"),
             "video": str(Path(video).resolve()),
-            "transcripcion": str(next(trabajo.glob(f"transcripcion_{self.o.modelo}.json"), "")),
+            "transcripcion": str(next(trabajo.glob(
+                f"transcripcion_{self.o.modelo}_p{self.o.pista_voz}.json"), "")),
             "ancho": dims[0], "alto": dims[1],
             "diseno": diseno, "estilo": estilo, "clips": clips,
+            "pista_voz": self.o.pista_voz, "pista_clip": 0,
         })
         self.avisar(100, f"Listo: {len(clips)} clips creados.")
         return proyecto

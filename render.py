@@ -31,7 +31,25 @@ ESTILO_DEFAULT = {
     "mayusculas": True,
     "altura": 0.72,          # 0 = arriba, 1 = abajo (donde queda el borde inferior del texto)
     "palabras": 3,           # palabras por subtitulo (frases cortas = estilo Shorts/TikTok)
+    "censurar": False,       # "puta" -> "p**a" en los subtitulos (el audio no cambia)
 }
+
+# raices de groserias para censurar (se compara cada palabra sin acentos)
+_RAICES_GROSERIAS = re.compile(
+    r"^(verg|put[oaií]|ching|cabron|pendej|mierd|culer|mamad|mames|mamas|carajo|joder|"
+    r"pinch|ptm|ctm|alv|madraz)")
+
+
+def censurar(texto: str) -> str:
+    """'no mames, puto' -> 'no m***s, p**o'. Primera y ultima letra quedan visibles."""
+    from motor import sin_acentos
+
+    def tapar(m):
+        palabra = m.group(0)
+        if len(palabra) > 2 and _RAICES_GROSERIAS.match(sin_acentos(palabra)):
+            return palabra[0] + "*" * (len(palabra) - 2) + palabra[-1]
+        return palabra
+    return re.sub(r"\w+", tapar, texto)
 
 FORMATOS = {
     "camara": "Vertical: cámara arriba + juego",
@@ -260,6 +278,8 @@ def escribir_ass(subs, estilo, ancho, alto, ruta: Path):
     ]
     for s in subs:
         texto = s["t"].replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", r"\N")
+        if e.get("censurar"):
+            texto = censurar(texto)
         if e["mayusculas"]:
             texto = texto.upper()
         lineas.append(f"Dialogue: 0,{_tiempo_ass(s['i'])},{_tiempo_ass(s['f'])},Default,,0,0,0,,{texto}")
@@ -332,10 +352,11 @@ def _filtro_completo(diseno, W, H, ass: Path | None, fuentes: str | None):
     filtro, ancho, alto = construir_filtro(diseno, W, H)
     if ass:
         filtro += f",subtitles={ass.name}" + (f":fontsdir={fuentes}" if fuentes else "")
-    return filtro, ancho, alto
+    return filtro + "[vout]", ancho, alto   # etiqueta para elegir el video con -map
 
 
-def renderizar_clip(video, inicio, fin, salida: Path, diseno, subs, estilo, dims=None):
+def renderizar_clip(video, inicio, fin, salida: Path, diseno, subs, estilo, dims=None,
+                    pista_audio=0):
     """Crea el clip final. Escribe primero a un archivo temporal y luego lo reemplaza,
     asi nunca queda un clip a medias si algo falla."""
     W, H = dims or dimensiones(video)
@@ -350,7 +371,10 @@ def renderizar_clip(video, inicio, fin, salida: Path, diseno, subs, estilo, dims
     temporal = salida.with_name(salida.stem + ".tmp.mp4")
     try:
         ejecutar_ffmpeg(["-ss", f"{inicio:.2f}", "-i", str(video), "-t", f"{fin - inicio:.2f}",
-                         "-filter_complex", filtro, "-c:v", "libx264", "-preset", "veryfast",
+                         "-filter_complex", filtro,
+                         # video procesado + la pista de audio COMPLETA (juego + voz) en el clip
+                         "-map", "[vout]", "-map", f"0:a:{pista_audio}?",
+                         "-c:v", "libx264", "-preset", "veryfast",
                          "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                          "-movflags", "+faststart", temporal.name], cwd=carpeta)
         os.replace(temporal, salida)
@@ -382,7 +406,8 @@ def vista_previa(video, tiempo, salida_jpg: Path, diseno, texto, estilo, dims=No
     filtro, _, _ = _filtro_completo(diseno, W, H, ass, fuentes)
     try:
         ejecutar_ffmpeg(["-ss", f"{max(tiempo, 0):.2f}", "-i", str(video), "-frames:v", "1",
-                         "-filter_complex", filtro, "-q:v", "3", salida_jpg.name], cwd=carpeta)
+                         "-filter_complex", filtro, "-map", "[vout]", "-q:v", "3",
+                         salida_jpg.name], cwd=carpeta)
     finally:
         if ass:
             ass.unlink(missing_ok=True)
@@ -416,4 +441,5 @@ def rerenderizar(carpeta: Path, datos: dict, indices, progreso=None):
             progreso(n - 1, len(indices), f"Renderizando clip {i + 1}...")
         estilo, diseno = config_clip(datos, clip)
         renderizar_clip(video, clip["inicio_s"], clip["fin_s"], carpeta / clip["archivo"],
-                        diseno, clip.get("subtitulos", []), estilo, dims)
+                        diseno, clip.get("subtitulos", []), estilo, dims,
+                        pista_audio=datos.get("pista_clip", 0))
