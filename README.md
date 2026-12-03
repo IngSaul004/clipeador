@@ -72,21 +72,43 @@ tienen NVIDIA. Descargarlas solo cuando se necesitan mantiene la app ligera para
 
 ## Cómo funciona por dentro
 
+La app está dividida en dos **capas**:
+
+```
+Clipeador.exe          ← lanzador.py compilado
+├── _internal/         ← MOTOR: Python, Qt, Whisper, OpenCV, onnxruntime (~160 MB, casi nunca cambia)
+├── runtime.txt        ← huella del motor
+├── codigo/            ← TU CÓDIGO de fábrica + recursos + yt-dlp (~3 MB comprimido)
+└── ffmpeg/
+
+<datos>/codigo/1.7.1/  ← código actualizado (lo baja el actualizador)
+```
+
+- El **lanzador** abre la versión de código más nueva que sea compatible con la huella del motor
+  instalado. Si una versión falla al arrancar, la marca como mala y abre la anterior.
+- El **actualizador** busca en el Release un `Clipeador-codigo-vX-rt<huella>.zip`. Si la huella
+  coincide con la de tu motor, baja solo ese zip (~3 MB). Si no, baja el paquete completo.
+- La huella (`herramientas/runtime_id.py`) se calcula con `requirements-motor.txt`,
+  `clipeador.spec`, `lanzador.py` y la versión de Python. **Si cambias alguno, la siguiente
+  versión será una actualización completa.**
+
 ```
 motor.py        → QUÉ cortar: descargar, transcribir, puntuar, elegir momentos. No sabe de ventanas.
 render.py       → CÓMO se ve: detectar webcam, diseño vertical, subtítulos .ass, fuentes, ffmpeg.
 app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
 editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara).
-actualizador.py → revisa GitHub Releases, descarga e instala versiones nuevas.
+actualizador.py → revisa GitHub Releases; actualización de código (pequeña) o completa.
+gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
 tema.py         → tema claro/oscuro (sigue a Windows), hoja de estilos e iconos SVG.
 ayuda.py        → TODOS los textos de ayuda (burbujas "?", guía y bienvenida) en un solo lugar.
 ayuda_ui.py     → las piezas visuales de la ayuda: botón "?", burbuja, pasos, bienvenida y guía.
-gpu.py          → detecta tu NVIDIA y descarga/activa las librerías CUDA (cuBLAS, cuDNN).
+lanzador.py     → (dentro del .exe) elige qué versión del código abrir.
 clipeador.py    → la misma lógica, pero desde la terminal.
+herramientas/   → runtime_id.py (huella del motor) y armar_codigo.py (capa de código).
 ```
 
-Separar la **lógica** de la **interfaz** permite usar el mismo motor desde la app, la terminal
-o lo que venga después (un bot, un servicio en un servidor...) sin copiar código.
+Separar la **lógica** de la **interfaz**, y el **código** del **motor**, es lo que permite reusar
+y actualizar cada parte por separado.
 
 ### El puntaje de cada segundo
 
@@ -104,7 +126,7 @@ porque la gente reacciona después del momento.
 ## Desarrollo
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt     # motor + código (todo junto para desarrollar)
 winget install ffmpeg          # solo para desarrollo; la app empaquetada ya lo trae
 
 python app.py                  # la app
@@ -118,7 +140,7 @@ python clipeador.py "LINK"     # la terminal
 3. Haz push a `main`.
 
 GitHub Actions compila en Windows, corre la autoprueba y, como `v1.2.0` todavía no tiene Release,
-**lo publica solo** con el instalador y el portable. Las apps instaladas lo ven al abrirse y
+**lo publica solo** con el instalador, el portable y el zip de código. Las apps instaladas lo ven al abrirse y
 ofrecen actualizar.
 
 > Si haces push sin cambiar la versión, solo se compila (artefactos en *Actions*) y no se publica nada.

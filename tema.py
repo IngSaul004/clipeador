@@ -38,8 +38,7 @@ CLARO = {
 
 
 def carpeta_iconos() -> Path:
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    return base / "recursos" / "iconos"
+    return Path(__file__).resolve().parent / "recursos" / "iconos"   # junto al codigo
 
 
 # ---------------------------------------------------------------------------

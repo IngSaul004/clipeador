@@ -34,6 +34,11 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "escritorio"; Description: "Crear acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
 
+[InstallDelete]
+; en una actualizacion completa, borrar el motor y el codigo viejos antes de copiar los nuevos
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\codigo"
+
 [Files]
 Source: "dist\Clipeador\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 

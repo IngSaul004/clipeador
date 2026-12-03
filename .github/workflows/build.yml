@@ -33,13 +33,29 @@ jobs:
           if ($env:GITHUB_REF -like "refs/tags/v*") { $ver = $env:GITHUB_REF_NAME.TrimStart("v") }
           "version=$ver" >> $env:GITHUB_OUTPUT
 
-      - name: Instalar dependencias
+      - name: Instalar dependencias del motor
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements-motor.txt pyinstaller
 
-      - name: Construir con PyInstaller
+      # --- huella del motor: cambia solo si cambian librerias, receta o lanzador ---
+      - name: Huella del motor
+        id: rt
+        shell: pwsh
+        run: |
+          $rt = python herramientas/runtime_id.py
+          "runtime=$rt" >> $env:GITHUB_OUTPUT
+          Write-Host "Huella del motor: $rt"
+
+      - name: Construir el motor (PyInstaller)
         run: pyinstaller --noconfirm clipeador.spec
+
+      # --- capa de codigo: tus modulos + recursos + yt-dlp (lo que se actualiza seguido) ---
+      - name: Armar la capa de codigo
+        shell: pwsh
+        run: |
+          "${{ steps.rt.outputs.runtime }}" | Out-File -NoNewline -Encoding ascii dist/Clipeador/runtime.txt
+          python herramientas/armar_codigo.py dist/Clipeador/codigo --zip "Clipeador-codigo-v${{ steps.v.outputs.version }}-rt${{ steps.rt.outputs.runtime }}.zip"
 
       - name: Agregar ffmpeg
         shell: pwsh
@@ -75,6 +91,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          name: Clipeador-Codigo
+          path: Clipeador-codigo-*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
           name: Clipeador-Portable
           path: Clipeador-QuttaDev-Portable-*.zip
 
@@ -106,6 +127,7 @@ jobs:
           files: |
             Clipeador-QuttaDev-Portable-*.zip
             salida/*.exe
+            Clipeador-codigo-*.zip
 
       # --- Release manual: si tu creas el Release o el tag desde GitHub ---
       - name: Adjuntar archivos al Release manual
@@ -117,3 +139,4 @@ jobs:
           files: |
             Clipeador-QuttaDev-Portable-*.zip
             salida/*.exe
+            Clipeador-codigo-*.zip

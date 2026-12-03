@@ -42,8 +42,8 @@ from motor import (APP_AUTOR, APP_NOMBRE, APP_VERSION, MODELOS_WHISPER, Cancelad
 
 
 def recurso(nombre: str) -> str:
-    base = Path(getattr(sys, "_MEIPASS", motor.carpeta_app()))
-    return str(base / "recursos" / nombre)
+    # los recursos viajan junto al CODIGO (no dentro del .exe): se actualizan con el
+    return str(Path(__file__).resolve().parent / "recursos" / nombre)
 
 
 def abrir_en_explorador(ruta: Path):
@@ -319,7 +319,12 @@ class DialogoActualizacion(QDialog):
         col = QVBoxLayout()
         col.setSpacing(2)
         col.addWidget(etiqueta(f"Nueva versión {info['version']} disponible", "titulo"))
-        col.addWidget(etiqueta(f"Tienes la versión {APP_VERSION}", "tenue"))
+        mb = info.get("tamano", 0) / 1048576
+        if info.get("tipo") == "codigo":
+            detalle = f"Descarga pequeña: {mb:.1f} MB (solo los cambios)"
+        else:
+            detalle = f"Descarga completa: {mb:.0f} MB"
+        col.addWidget(etiqueta(f"Tienes la versión {APP_VERSION}  ·  {detalle}", "tenue"))
         fila.addLayout(col, 1)
         v.addLayout(fila)
         v.addWidget(subseccion("Novedades"))
@@ -390,7 +395,8 @@ class DialogoActualizacion(QDialog):
         QMessageBox.warning(self, APP_NOMBRE, msg)
 
     def _instalar(self):
-        self.lbl.setText("Instalando... la app se cerrará y volverá a abrir sola.")
+        self.lbl.setText("Reiniciando con la versión nueva..." if self.info.get("tipo") == "codigo"
+                         else "Instalando... la app se cerrará y volverá a abrir sola.")
         QApplication.processEvents()
         try:
             self.act.instalar()
@@ -1624,7 +1630,8 @@ def autoprueba() -> int:
     lineas, ok = [], True
     pruebas = {
         "ffmpeg": lambda: motor.ruta_ffmpeg(),
-        "yt_dlp": lambda: __import__("yt_dlp").version.__version__,
+        "Capa de codigo": _probar_capa_codigo,
+        "yt_dlp (en la capa de codigo)": _probar_yt_dlp_en_codigo,
         "ctranslate2": lambda: __import__("ctranslate2").__version__,
         "faster_whisper + VAD": lambda: __import__("faster_whisper.vad", fromlist=["x"])
             .get_speech_timestamps(__import__("numpy").zeros(16000 * 2, dtype="float32")) or "ok",
@@ -1662,21 +1669,55 @@ def iniciar_tema(app: QApplication):
     return TEMA
 
 
+def confirmar_arranque():
+    """La ventana ya se ve: esta version del codigo funciona. El lanzador marco la carpeta
+    con '.probando'; si no la borramos, la proxima vez la considerara rota."""
+    carpeta = os.environ.get("CLIPEADOR_CODIGO")
+    if carpeta:
+        try:
+            (Path(carpeta) / ".probando").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _probar_capa_codigo():
+    carpeta = os.environ.get("CLIPEADOR_CODIGO")
+    if not getattr(sys, "frozen", False):
+        return "modo desarrollo (python app.py)"
+    if not carpeta:
+        raise RuntimeError("la app no se abrio con el lanzador")
+    huella = (motor.carpeta_app() / "runtime.txt").read_text(encoding="utf-8").strip()
+    return f"v{os.environ.get('CLIPEADOR_VERSION_CODIGO')} desde {carpeta} | motor {huella}"
+
+
+def _probar_yt_dlp_en_codigo():
+    import yt_dlp
+    origen = Path(yt_dlp.__file__).resolve()
+    if getattr(sys, "frozen", False) and "codigo" not in origen.parts:
+        raise RuntimeError(f"yt_dlp se cargo desde el motor ({origen}), no desde el codigo")
+    return f"{yt_dlp.version.__version__} ({origen.parent.parent.name})"
+
+
 def main():
     if "--autoprueba" in sys.argv:
-        sys.exit(autoprueba())
+        resultado = autoprueba()
+        if resultado == 0:
+            confirmar_arranque()      # todo bien: esta version de codigo no esta rota
+        sys.exit(resultado)
     if os.name == "nt":  # icono correcto en la barra de tareas de Windows
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("QuttaDev.Clipeador")
         except Exception:
             pass
-    app = QApplication(sys.argv)
+    # si el lanzador ya intento abrir otra version, la QApplication puede existir
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(APP_NOMBRE)
     app.setOrganizationName(APP_AUTOR)
     iniciar_tema(app)
     w = Ventana()
     w.show()
+    confirmar_arranque()
     if "--captura" in sys.argv:  # usado solo para pruebas automaticas
         QTimer.singleShot(1500, lambda: (w.grab().save(sys.argv[-1]), app.quit()))
     sys.exit(app.exec())

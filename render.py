@@ -66,9 +66,7 @@ class ErrorRender(Exception):
 # Rutas y ffmpeg
 # ---------------------------------------------------------------------------
 def carpeta_recursos() -> Path:
-    if hasattr(sys, "_MEIPASS"):
-        return Path(sys._MEIPASS) / "recursos"
-    return Path(__file__).resolve().parent / "recursos"
+    return Path(__file__).resolve().parent / "recursos"   # viajan junto al codigo
 
 
 def ffmpeg_exe() -> str:

@@ -1,0 +1,3 @@
+# Librerias que viajan con TU CODIGO (actualizacion pequena).
+# yt-dlp cambia seguido porque YouTube/Twitch/Kick cambian: asi llega rapido.
+yt-dlp

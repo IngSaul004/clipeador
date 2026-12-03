@@ -40,6 +40,14 @@ def version_tupla(texto: str) -> tuple:
     return tuple(int(n) for n in re.findall(r"\d+", texto)[:3]) or (0,)
 
 
+def huella_motor() -> str:
+    """La huella del motor instalado (la escribe el build en runtime.txt junto al .exe)."""
+    try:
+        return (motor.carpeta_app() / "runtime.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def modo_instalacion() -> str:
     if not getattr(sys, "frozen", False):
         return "codigo"        # corriendo con python app.py
@@ -90,11 +98,22 @@ class Actualizador(QObject):
             if self._manual:
                 self.al_dia.emit()
             return
-        clave = "Portable" if modo_instalacion() == "portable" else "Instalador"
-        asset = next((a for a in datos.get("assets", []) if clave in a["name"]), None)
+        assets = datos.get("assets", [])
+        # 1) ¿hay un paquete de SOLO CODIGO hecho para el motor que tengo? -> descarga pequena
+        huella = huella_motor()
+        asset, tipo = None, "completa"
+        if huella and modo_instalacion() != "codigo":
+            asset = next((a for a in assets if a["name"].startswith("Clipeador-codigo-")
+                          and a["name"].endswith(f"-rt{huella}.zip")), None)
+            tipo = "codigo" if asset else "completa"
+        # 2) si no: el paquete completo (cambio el motor: librerias, Python...)
+        if not asset:
+            clave = "Portable" if modo_instalacion() == "portable" else "Instalador"
+            asset = next((a for a in assets if clave in a["name"]), None)
         self.info = {
             "version": version.lstrip("v"),
             "notas": datos.get("body") or "",
+            "tipo": tipo,
             "url_descarga": asset["browser_download_url"] if asset else None,
             "nombre": asset["name"] if asset else None,
             "tamano": asset["size"] if asset else 0,
@@ -143,9 +162,37 @@ class Actualizador(QObject):
             return
         self.listo_para_instalar.emit()
 
+    # -- 3a. actualizacion SOLO DE CODIGO --------------------------------------
+    def _instalar_codigo(self):
+        """Descomprime el codigo nuevo en <datos>/codigo/<version>/ y vuelve a abrir la app.
+        El lanzador elegira esa version al arrancar (es la mas nueva para este motor).
+        No se toca nada de la version actual: si la nueva falla, se vuelve a la anterior."""
+        import shutil
+        raiz = motor.carpeta_datos() / "codigo"
+        final = raiz / self.info["version"]
+        temporal = raiz / (self.info["version"] + ".tmp")
+        shutil.rmtree(temporal, ignore_errors=True)
+        temporal.mkdir(parents=True)
+        with zipfile.ZipFile(self._ruta) as z:
+            z.extractall(temporal)
+        info = json.loads((temporal / "version.json").read_text(encoding="utf-8"))
+        if info.get("runtime") != huella_motor():
+            shutil.rmtree(temporal, ignore_errors=True)
+            raise RuntimeError("El paquete de código no corresponde a tu versión de la app. "
+                               "Descarga la versión completa desde GitHub.")
+        shutil.rmtree(final, ignore_errors=True)
+        temporal.rename(final)          # cambio "de golpe": nunca queda una carpeta a medias
+        self._ruta.unlink(missing_ok=True)
+        # volver a abrir la app (el lanzador cargara la version nueva)
+        argumentos = [a for a in sys.argv[1:] if not a.startswith("--")]
+        subprocess.Popen([sys.executable, *argumentos], close_fds=True)
+
     # -- 3. instalar --------------------------------------------------------
     def instalar(self):
         """Lanza el proceso que reemplaza la app. Despues hay que CERRAR la app."""
+        if self.info.get("tipo") == "codigo":
+            self._instalar_codigo()
+            return
         sin_ventana = 0x08000000 if os.name == "nt" else 0
         if modo_instalacion() == "instalada":
             # Inno Setup en modo silencioso; el instalador vuelve a abrir la app al terminar
@@ -170,7 +217,8 @@ title Actualizando Clipeador...
 tasklist /FI "PID eq {os.getpid()}" 2>nul | find "{os.getpid()}" >nul && (timeout /t 1 /nobreak >nul & goto esperar)
 rem _internal se reemplaza completo; lo demas se copia encima (asi se conserva la carpeta datos)
 robocopy "{nuevo}\\_internal" "{app}\\_internal" /MIR /NFL /NDL /NJH /NJS /R:5 /W:1 >nul
-robocopy "{nuevo}" "{app}" /E /XD "{nuevo}\\_internal" /XF portable.txt /NFL /NDL /NJH /NJS /R:5 /W:1 >nul
+robocopy "{nuevo}\\codigo" "{app}\\codigo" /MIR /NFL /NDL /NJH /NJS /R:5 /W:1 >nul
+robocopy "{nuevo}" "{app}" /E /XD "{nuevo}\\_internal" "{nuevo}\\codigo" /XF portable.txt /NFL /NDL /NJH /NJS /R:5 /W:1 >nul
 start "" "{app}\\Clipeador.exe"
 rmdir /S /Q "{destino}"
 del "{self._ruta}"

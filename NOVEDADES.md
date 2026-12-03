@@ -1,14 +1,12 @@
-## Clipeador v1.6.0
+## Clipeador v1.7.0
 
-### 🔁 Generar más clips sin repetir
-- **Generar más:** conserva tus clips y agrega otros nuevos del mismo directo.
-- **Volver a generar:** borra los clips actuales y saca otros distintos.
-- La app **recuerda qué partes del directo ya usó** (incluidos los clips que borraste) y nunca las repite.
-- Es rápido: reutiliza la descarga y la transcripción que ya tenía.
-- Si ya no quedan momentos buenos, te avisa en lugar de repetir.
+### ⚡ Actualizaciones mucho más ligeras
+- A partir de esta versión, las actualizaciones normales **solo descargan los cambios: unos 3 MB** en lugar de toda la app (~160-240 MB).
+- La app quedó dividida en dos partes:
+  - **Motor** (Python, Qt, Whisper, OpenCV…): pesado y casi nunca cambia.
+  - **Código** (la app en sí + el descargador yt-dlp): ligero y se actualiza seguido.
+- Solo cuando cambie el motor se descargará el paquete completo, y la app te dirá el tamaño antes de bajarlo.
+- **El descargador de YouTube/Twitch/Kick (yt-dlp) ahora se actualiza con la app**: los arreglos cuando esos sitios cambian llegan en una descarga pequeña.
+- **Red de seguridad:** si una actualización fallara al abrir, la app vuelve sola a la versión anterior.
 
-### 🔔 Notificaciones (solo si tú quieres)
-- La primera vez que generes clips, la app te pregunta si quieres que te avise.
-- Recibes un aviso de Windows cuando tus clips estén listos, si algo falla o si hay una actualización (solo cuando estás en otra ventana).
-- Haz clic en el aviso para volver a Clipeador.
-- Actívalas o desactívalas con la **campana** de arriba.
+> Esta actualización todavía es completa (es la que trae el sistema nuevo). Las siguientes ya serán pequeñas.

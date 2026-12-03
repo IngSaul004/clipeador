@@ -14,3 +14,6 @@ clips/
 autoprueba.txt
 .venv/
 venv/
+build_codigo/
+Clipeador-codigo-*.zip
+runtime.txt
