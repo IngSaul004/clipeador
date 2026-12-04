@@ -1,3 +1,21 @@
+## Clipeador v1.10.0
+
+### 🔖 Marca tus mejores clips
+- Cada tarjeta tiene un **marcador**: haz clic en él, usa el botón junto a *Publicar* o la tecla **M**. También hay menú con clic derecho (marcar todos, quitar marcas…).
+- Al editar eliges a qué clips se aplican el estilo, la cámara y la marca: **Solo este clip**, **Este y los marcados** o **Todos**. Ya no se re-renderizan clips que no vas a subir.
+- Subtítulos, recorte y música siempre son solo del clip que editas.
+- El clip que editas queda marcado.
+- **Volver a generar conserva los clips marcados** y solo reemplaza los demás.
+- **Exportar** te deja elegir: solo los marcados o todos.
+
+### 📺 Tu canal arriba del clip (opcional)
+- Nueva pestaña **Marca** en el editor: plataforma (Kick, Twitch, YouTube, TikTok u otra), tu nombre y, si quieres, tu logo.
+- Se escribe como se busca en cada plataforma: `kick.com/tu_canal`, `twitch.tv/tu_canal` o `@tu_canal`.
+- Posición **arriba** o **entre la cámara y el juego**, con tamaño ajustable.
+- Sin logo usa un ícono genérico de "en vivo" con el color de la plataforma. Para el logo oficial, el botón *Logo oficial* abre la página de marca de Twitch o YouTube.
+
+> Actualización **pequeña** (solo código).
+
 ## Clipeador v1.9.0
 
 ### ✂️ Recortar el clip en el editor

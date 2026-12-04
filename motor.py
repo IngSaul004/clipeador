@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.10.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar

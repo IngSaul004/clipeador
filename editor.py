@@ -14,16 +14,18 @@ import copy
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QRect, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QPainter,
                            QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog,
                                QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
-                               QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QSpinBox,
+                               QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 import ayuda_ui
+import marca as MC
+import motor
 import musica as M
 import render
 
@@ -225,13 +227,28 @@ class EditorClip(QDialog):
         self.tabs.addTab(self._tab_camara(), _ic("camera"), "Cámara")
         self.tabs.addTab(self._tab_recorte(), _ic("scissors"), "Recorte")
         self.tabs.addTab(self._tab_musica(), _ic("musica"), "Música")
+        self.tabs.addTab(self._tab_marca(), _ic("radio"), "Marca")
         self.tabs.currentChanged.connect(self._cambio_tab)
         der.addWidget(self.tabs, 1)
 
         fila = QHBoxLayout()
-        self.chk_todos = QCheckBox("Aplicar estilo y cámara a TODOS los clips del proyecto")
-        self.chk_todos.setChecked(True)
-        fila.addWidget(self.chk_todos)
+        fila.addWidget(QLabel("Aplicar estilo, cámara y marca a:"))
+        self.aplicar = QComboBox()
+        clips = datos["clips"]
+        otros = sum(1 for i, c in enumerate(clips) if c.get("marcado") and i != indice)
+        self.aplicar.addItem("Solo este clip", "este")
+        self.aplicar.addItem(f"Este y los marcados ({otros + 1})", "marcados")
+        self.aplicar.addItem(f"Todos los clips ({len(clips)})", "todos")
+        if not otros:
+            self.aplicar.model().item(1).setEnabled(False)
+            self.aplicar.setItemData(1, "Marca clips con el marcador de la lista para usar esta opción",
+                                     Qt.ToolTipRole)
+        self.aplicar.setCurrentIndex(1 if otros else 0)
+        self.aplicar.setToolTip("Subtítulos, recorte y música son siempre SOLO de este clip.\n"
+                                "Esto decide a qué clips se copian el estilo de letra, la cámara\n"
+                                "y la marca del canal.")
+        fila.addWidget(self.aplicar)
+        fila.addWidget(ayuda_ui.BotonAyuda("ed_aplicar"))
         fila.addStretch()
         b = QPushButton("Cancelar")
         b.clicked.connect(self.reject)
@@ -445,11 +462,11 @@ class EditorClip(QDialog):
                                   "acento")
         form.addRow("", self.btn_default)
 
-        for señal in (self.fuente.currentIndexChanged, self.tamano.valueChanged,
+        for senal in (self.fuente.currentIndexChanged, self.tamano.valueChanged,
                       self.borde.valueChanged, self.sombra.valueChanged, self.negrita.toggled,
                       self.mayus.toggled, self.censurar.toggled, self.altura.valueChanged, self.color.cambio,
                       self.borde_color.cambio):
-            señal.connect(lambda *_: self._timer.start())
+            senal.connect(lambda *_: hasattr(self, "_timer") and self._timer.start())
         return w
 
     def _aplicar_preset(self, p):
@@ -468,6 +485,7 @@ class EditorClip(QDialog):
             "sombra": self.sombra.value(), "negrita": self.negrita.isChecked(),
             "mayusculas": self.mayus.isChecked(), "altura": self.altura.value() / 100,
             "palabras": self.palabras.value(), "censurar": self.censurar.isChecked(),
+            "marca": self.marca_on.isChecked(), "marca_pos": self.marca_pos.currentData(),
         }
 
     # -----------------------------------------------------------------------
@@ -610,6 +628,119 @@ class EditorClip(QDialog):
     # -----------------------------------------------------------------------
     # Pestana Musica
     # -----------------------------------------------------------------------
+    # -----------------------------------------------------------------------
+    # Pestana Marca (logo + nombre del canal arriba del clip)
+    # -----------------------------------------------------------------------
+    def _tab_marca(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.addWidget(self._intro("Tu canal arriba del clip, para que quien lo vea sepa dónde "
+                                "encontrarte en vivo. Es opcional.", "ed_marca"))
+        self.ajustes_marca = QSettings(motor.APP_AUTOR, motor.APP_NOMBRE)
+        self.cfg_marca = MC.leer(self.ajustes_marca)
+        self.marca_on = QCheckBox("Mostrar mi canal en el clip")
+        self.marca_on.setChecked(bool(self.estilo.get("marca")))
+        v.addWidget(self.marca_on)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(10)
+        self.marca_plat = QComboBox()
+        for clave, d in MC.PLATAFORMAS.items():
+            self.marca_plat.addItem(d["nombre"], clave)
+        self.marca_plat.setCurrentIndex(max(self.marca_plat.findData(self.cfg_marca["plataforma"]), 0))
+        form.addRow("Plataforma", self.marca_plat)
+        self.marca_nombre = QLineEdit(self.cfg_marca["nombre"])
+        self.marca_nombre.setPlaceholderText("tu nombre de canal, ej. saulplay112")
+        form.addRow("Tu canal", self.marca_nombre)
+        self.marca_dir = QCheckBox("Escribir la dirección completa (kick.com/tu_canal)")
+        self.marca_dir.setChecked(bool(self.cfg_marca["direccion"]))
+        form.addRow("", self.marca_dir)
+        self.marca_pos = QComboBox()
+        self.marca_pos.addItem("Arriba", "arriba")
+        self.marca_pos.addItem("Entre la cámara y el juego", "medio")
+        self.marca_pos.setCurrentIndex(max(self.marca_pos.findData(self.estilo.get("marca_pos")), 0))
+        form.addRow("Posición", self.marca_pos)
+        self.marca_tam = QSlider(Qt.Horizontal, minimum=60, maximum=150,
+                                 value=int(self.cfg_marca["tamano"]))
+        form.addRow("Tamaño", self.marca_tam)
+        v.addLayout(form)
+
+        fila = QHBoxLayout()
+        b = _boton("Elegir logo (PNG o SVG)...", "image")
+        b.clicked.connect(self._marca_logo)
+        fila.addWidget(b)
+        self.btn_quitar_logo = _boton("Quitar logo", "x")
+        self.btn_quitar_logo.clicked.connect(lambda: self._marca_logo(quitar=True))
+        fila.addWidget(self.btn_quitar_logo)
+        self.btn_logo_oficial = _boton("Logo oficial", "external-link")
+        self.btn_logo_oficial.setToolTip("Abre la página de marca de la plataforma, donde está su "
+                                         "logo oficial\ny las reglas para usarlo.")
+        self.btn_logo_oficial.clicked.connect(lambda: QDesktopServices.openUrl(
+            QUrl(MC.PLATAFORMAS[self.marca_plat.currentData()]["marca_url"])))
+        fila.addWidget(self.btn_logo_oficial)
+        fila.addStretch()
+        v.addLayout(fila)
+        self.lbl_logo = QLabel()
+        self.lbl_logo.setObjectName("tenue")
+        self.lbl_logo.setWordWrap(True)
+        v.addWidget(self.lbl_logo)
+
+        v.addWidget(QLabel("Así se verá:"))
+        self.marca_muestra = QLabel()
+        self.marca_muestra.setAlignment(Qt.AlignCenter)
+        self.marca_muestra.setMinimumHeight(90)
+        self.marca_muestra.setStyleSheet("background:#3a3f4b; border-radius:10px;")
+        v.addWidget(self.marca_muestra)
+        v.addStretch()
+
+        for senal in (self.marca_plat.currentIndexChanged, self.marca_nombre.textChanged,
+                      self.marca_dir.toggled, self.marca_tam.valueChanged):
+            senal.connect(self._marca_cambio)
+        for senal in (self.marca_on.toggled, self.marca_pos.currentIndexChanged):
+            senal.connect(lambda *_: hasattr(self, "_timer") and self._timer.start())
+        self.marca_on.toggled.connect(self._marca_cambio)
+        self._marca_cambio()
+        return w
+
+    def leer_marca(self) -> dict:
+        return {"plataforma": self.marca_plat.currentData(), "nombre": self.marca_nombre.text().strip(),
+                "direccion": self.marca_dir.isChecked(), "logo": self.cfg_marca.get("logo", ""),
+                "tamano": self.marca_tam.value()}
+
+    def _marca_cambio(self, *_):
+        self.cfg_marca = self.leer_marca()
+        plat = MC.PLATAFORMAS[self.cfg_marca["plataforma"]]
+        self.marca_dir.setText(f"Escribir la dirección completa ({plat['prefijo']}tu_canal)"
+                               if plat["prefijo"] else "Escribir la dirección completa")
+        self.btn_logo_oficial.setVisible(bool(plat["marca_url"]))
+        logo = self.cfg_marca.get("logo")
+        self.btn_quitar_logo.setVisible(bool(logo))
+        self.lbl_logo.setText(f"Logo: {Path(logo).name}" if logo else
+                              "Sin logo: se usa un ícono genérico de “en vivo” con el color de "
+                              "la plataforma.")
+        img = MC.dibujar(self.cfg_marca)
+        pix = QPixmap.fromImage(img)
+        if pix.width() > 420:
+            pix = pix.scaledToWidth(420, Qt.SmoothTransformation)
+        self.marca_muestra.setPixmap(pix)
+        # se guarda al momento: la marca es TUYA (la misma para todos los clips)
+        MC.guardar(self.ajustes_marca, self.cfg_marca)
+        MC.generar(self.cfg_marca)
+        if hasattr(self, "_timer"):          # (al abrir el editor todavia no existe)
+            self._timer.start()
+
+    def _marca_logo(self, quitar=False):
+        if quitar:
+            self.cfg_marca["logo"] = ""
+        else:
+            ruta, _ = QFileDialog.getOpenFileName(self, "Elige tu logo", str(Path.home()),
+                                                  "Imágenes (*.png *.svg *.jpg *.jpeg *.webp)")
+            if not ruta:
+                return
+            self.cfg_marca["logo"] = MC.copiar_logo(Path(ruta))
+        MC.guardar(self.ajustes_marca, self.cfg_marca)
+        self._marca_cambio()
+
     def _tab_musica(self):
         w = QWidget()
         v = QVBoxLayout(w)
@@ -792,13 +923,17 @@ class EditorClip(QDialog):
             self.tabs.setCurrentIndex(2)
             return
         ini, fin = self.leer_rango()
+        if self.marca_on.isChecked() and not self.marca_nombre.text().strip():
+            QMessageBox.warning(self, "Marca", "Escribe el nombre de tu canal o desactiva la marca.")
+            self.tabs.setCurrentIndex(5)
+            return
         if fin - ini < 3:
             QMessageBox.warning(self, "Recorte", "El clip debe durar al menos 3 segundos.")
             self.tabs.setCurrentIndex(3)
             return
         self.resultado = {"subtitulos": subs, "estilo": self.leer_estilo(), "diseno": diseno,
                           "inicio_s": ini, "fin_s": fin, "musica": self.leer_musica(),
-                          "todos": self.chk_todos.isChecked()}
+                          "aplicar": self.aplicar.currentData()}
         self.accept()
 
     def done(self, r):

@@ -128,12 +128,14 @@ OPCIONES = {
     },
     "editar": {
         "titulo": "Editar clip",
-        "corto": "Cambia subtítulos, fuente, colores y el recuadro de tu cámara.",
+        "corto": "Cambia subtítulos, estilo, cámara, recorte, música y la marca de tu canal.",
         "largo": "Abre el editor del clip seleccionado. Ahí puedes:<br>"
                  "• Corregir el texto o los tiempos de los subtítulos.<br>"
                  "• Cambiar la fuente, el tamaño, los colores y la posición.<br>"
-                 "• Marcar dónde está tu webcam si no se detectó bien.<br><br>"
-                 "Con <b>Aplicar a todos</b>, el estilo y la cámara se usan en todo el proyecto.",
+                 "• Marcar dónde está tu webcam si no se detectó bien.<br>"
+                 "• Recortar el clip, ponerle música y tu canal arriba.<br><br>"
+                 "Abajo eliges si el estilo se aplica <b>solo a este clip</b>, a los "
+                 "<b>marcados</b> o a <b>todos</b>.",
     },
     "generar_mas": {
         "titulo": "Generar más / Volver a generar",
@@ -141,7 +143,8 @@ OPCIONES = {
         "largo": "La app recuerda qué partes del directo ya se usaron en clips, <b>incluidos los "
                  "que borraste</b>, y nunca las vuelve a usar.<br><br>"
                  "• <b>Generar más</b>: conserva tus clips y agrega otros nuevos.<br>"
-                 "• <b>Volver a generar</b>: borra los clips actuales y saca otros distintos.<br><br>"
+                 "• <b>Volver a generar</b>: borra los clips actuales y saca otros distintos. "
+                 "Los clips <b>marcados</b> (el marcador de la tarjeta) <b>se conservan</b>.<br><br>"
                  "Usa las opciones de la izquierda (cantidad, duración...). Es rápido porque "
                  "reutiliza la descarga y la transcripción.",
     },
@@ -226,6 +229,35 @@ OPCIONES = {
                  "del recuadro para moverlo y usa la <b>esquina inferior derecha</b> para cambiar "
                  "su tamaño.<br><br>Incluye toda tu cámara pero nada del juego, así no se "
                  "repite el juego arriba y abajo.",
+    },
+    "ed_aplicar": {
+        "titulo": "¿A qué clips se aplican los cambios?",
+        "corto": "Elige si el estilo va solo a este clip, a los marcados o a todos.",
+        "largo": "Lo que <b>se puede copiar</b> a otros clips: estilo de letra, cámara y marca "
+                 "del canal.<br>Lo que es <b>siempre solo de este clip</b>: subtítulos, recorte "
+                 "y música.<br><br>"
+                 "• <b>Solo este clip</b>: los demás quedan igual.<br>"
+                 "• <b>Este y los marcados</b>: marca tus mejores clips con el marcador "
+                 "<b>(clic en la tarjeta, botón junto a Publicar o tecla M)</b> y el estilo se "
+                 "aplica solo a ellos. Así no gastas tiempo renderizando clips que no vas a "
+                 "subir.<br>"
+                 "• <b>Todos</b>: también será el estilo de los clips que generes después en "
+                 "este proyecto.<br><br>Al guardar, el clip que editaste queda marcado.",
+    },
+    "ed_marca": {
+        "titulo": "Marca del canal",
+        "corto": "Pon tu nombre (y logo) arriba del clip para que te encuentren en vivo.",
+        "largo": "Es lo que hacen muchos streamers: quien ve el clip en TikTok o Shorts sabe "
+                 "<b>dónde verte en directo</b>.<br><br>"
+                 "• <b>Plataforma</b>: da el color y escribe la dirección (kick.com/…, "
+                 "twitch.tv/…, @…).<br>"
+                 "• <b>Logo</b>: sin logo se usa un ícono genérico de “en vivo”. Si quieres el "
+                 "<b>logo oficial</b>, descárgalo de la página de marca de la plataforma y "
+                 "elígelo aquí (cada plataforma tiene sus reglas: no lo deformes ni le cambies "
+                 "los colores). También puedes poner <b>tu propio logo</b>.<br>"
+                 "• <b>Posición</b>: <i>Arriba</i> o <i>entre la cámara y el juego</i>.<br><br>"
+                 "Tu marca se guarda una sola vez y sirve para todos los clips. Para que salga "
+                 "en los proyectos nuevos, usa <b>Usar este estilo para los próximos proyectos</b> (pestaña Estilo).",
     },
     "ed_recorte": {
         "titulo": "Recortar el clip",

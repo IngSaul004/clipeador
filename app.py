@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRectF, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QKeySequence,
                            QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -68,6 +68,7 @@ def ic(nombre, rol="texto2", tam=18) -> QIcon:
 
 def con_icono(widget, nombre, rol="texto2", tam=18):
     """Pone un icono SVG al widget y lo recuerda para repintarlo si cambia el tema."""
+    _ICONOS[:] = [x for x in _ICONOS if x[0] is not widget]    # si cambia, no duplicar
     _ICONOS.append((widget, nombre, rol, tam))
     widget.setIcon(ic(nombre, rol, tam))
     widget.setIconSize(QSize(tam, tam))
@@ -150,41 +151,6 @@ class Trabajador(QObject):
         except Exception as e:  # cualquier error inesperado tambien se muestra
             self.fallo.emit(f"Error inesperado: {type(e).__name__}: {e}")
 
-    def _generar_mas(self, reemplazar: bool):
-        datos, carpeta = self.datos_proyecto, self.proyecto_actual
-        if not carpeta or self.hilo:
-            return
-        if datos.get("version", 1) < 2 or not datos.get("fuente"):
-            QMessageBox.information(self, APP_NOMBRE, "Este proyecto se creó con una versión "
-                                    "anterior. Genera uno nuevo desde el panel izquierdo.")
-            return
-        clips = datos.get("clips", [])
-        if reemplazar and clips and QMessageBox.question(
-                self, "Volver a generar",
-                f"Se borrarán los {len(clips)} clips de este proyecto y se buscarán "
-                f"{self.n_clips.value()} momentos DISTINTOS.\n\n¿Continuar?") != QMessageBox.Yes:
-            return
-        usados = motor.tramos_usados(datos)
-        if reemplazar:
-            self.player.stop()
-            self.player.setSource(QUrl())
-            QApplication.processEvents()          # Windows: soltar el video antes de borrarlo
-            for c in clips:
-                (carpeta / c["archivo"]).unlink(missing_ok=True)
-                (carpeta / c["archivo"]).with_suffix(".jpg").unlink(missing_ok=True)
-                (carpeta / c["archivo"].replace(".mp4", "_sin_musica.mp4")).unlink(missing_ok=True)
-            datos["usados"], datos["clips"] = usados, []
-            motor.guardar_proyecto(carpeta, datos)
-            self._cambiar_proyecto(self.historial.currentIndex())
-        self._seleccionar_despues = len(datos.get("clips", []))   # el primer clip nuevo
-        # mismo modelo, idioma, pista y carpeta que el proyecto original: asi se REUTILIZAN
-        # la descarga y la transcripcion (si cambiara el modelo, habria que transcribir todo)
-        self._lanzar(self._opciones_panel(
-            datos["fuente"], proyecto=carpeta, excluir=usados, carpeta_salida=carpeta.parent,
-            pista_voz=datos.get("pista_voz", 0),
-            modelo=datos.get("modelo", self.modelo.currentText()),
-            idioma=datos.get("idioma", self.idioma.currentText())))
-
     def cancelar(self):
         if self.motor:
             self.motor.cancelar()
@@ -235,7 +201,22 @@ def subseccion(texto) -> QLabel:
 # Tarjeta de clip en la galeria (se dibuja a mano: miniatura, titulo, datos, puntaje)
 # ---------------------------------------------------------------------------
 class TarjetaClip(QStyledItemDelegate):
+    """Tarjeta de cada clip. El marcador (arriba a la derecha) se puede tocar directo."""
     ALTO = 112
+    marcar = Signal(int)
+
+    @staticmethod
+    def zona_marca(rect) -> QRectF:
+        r = rect.adjusted(4, 4, -4, -4)
+        return QRectF(r.right() - 38, r.y() + 6, 32, 32)
+
+    def editorEvent(self, ev, modelo, opcion, indice):
+        if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) \
+                and ev.button() == Qt.LeftButton and self.zona_marca(opcion.rect).contains(ev.position()):
+            if ev.type() == QEvent.MouseButtonRelease:
+                self.marcar.emit(indice.row())
+            return True             # el clic en el marcador no cambia el clip seleccionado
+        return super().editorEvent(ev, modelo, opcion, indice)
 
     def sizeHint(self, opcion, indice):
         return QSize(opcion.rect.width(), self.ALTO)
@@ -300,6 +281,13 @@ class TarjetaClip(QStyledItemDelegate):
         f.setWeight(QFont.DemiBold)
         p.setFont(f)
         p.drawText(pastilla.adjusted(26, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, texto)
+
+        # marcador: lleno si es un clip "bueno"; contorno solo al pasar el mouse
+        zona = self.zona_marca(opcion.rect)
+        if d.get("marcado"):
+            p.drawPixmap(int(zona.x() + 6), int(zona.y() + 6), pixmap_icono("bookmark-lleno", "acento", 20))
+        elif encima or seleccionado:
+            p.drawPixmap(int(zona.x() + 6), int(zona.y() + 6), pixmap_icono("bookmark", "tenue", 20))
         p.restore()
 
 
@@ -997,7 +985,11 @@ class Ventana(QMainWindow):
         self.pila_galeria.addWidget(vacio)
 
         self.lista = QListWidget()
-        self.lista.setItemDelegate(TarjetaClip(self.lista))
+        self.tarjeta = TarjetaClip(self.lista)
+        self.tarjeta.marcar.connect(self._alternar_marca)
+        self.lista.setItemDelegate(self.tarjeta)
+        self.lista.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lista.customContextMenuRequested.connect(self._menu_clip)
         self.lista.setMouseTracking(True)
         self.lista.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.lista.currentRowChanged.connect(self._seleccionar_clip)
@@ -1021,7 +1013,7 @@ class Ventana(QMainWindow):
         b = boton("Abrir carpeta", "folder-open")
         b.clicked.connect(lambda: self.proyecto_actual and abrir_en_explorador(self.proyecto_actual))
         fila.addWidget(b)
-        b = boton("Exportar todos", "download")
+        b = boton("Exportar", "download", tip="Copiar los clips a otra carpeta")
         b.clicked.connect(self._exportar_todos)
         fila.addWidget(b)
         b = boton("", "trash-2", "peligro", tip="Eliminar proyecto completo")
@@ -1099,6 +1091,9 @@ class Ventana(QMainWindow):
                                   tip=ayuda.OPCIONES["publicar"]["corto"])
         self.btn_publicar.clicked.connect(self._publicar)
         fila.addWidget(self.btn_publicar)
+        self.btn_marcar = boton("", "bookmark", "icono")
+        self.btn_marcar.clicked.connect(lambda: self._alternar_marca())
+        fila.addWidget(self.btn_marcar)
         self.btn_guardar = boton("", "download", "icono", tip="Guardar como...")
         self.btn_guardar.clicked.connect(self._guardar_clip)
         self.btn_ver = boton("", "folder-open", "icono", tip="Mostrar en carpeta")
@@ -1114,7 +1109,12 @@ class Ventana(QMainWindow):
         v.addLayout(fila)
         self._habilitar_clip(False)
         QShortcut(QKeySequence(Qt.Key_Space), self, self._play_pausa_si_no_escribe)
+        QShortcut(QKeySequence(Qt.Key_M), self, self._marcar_si_no_escribe)
         return p
+
+    def _marcar_si_no_escribe(self):
+        if not isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QSpinBox)):
+            self._alternar_marca()
 
     def _play_pausa_si_no_escribe(self):
         if not isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QSpinBox)):
@@ -1254,21 +1254,31 @@ class Ventana(QMainWindow):
                                     "anterior. Genera uno nuevo desde el panel izquierdo.")
             return
         clips = datos.get("clips", [])
-        if reemplazar and clips and QMessageBox.question(
+        marcados = [c for c in clips if c.get("marcado")]
+        borrar = [c for c in clips if not c.get("marcado")]
+        if reemplazar and not borrar:
+            QMessageBox.information(self, "Volver a generar", "Todos los clips están marcados, así "
+                                    "que no hay nada que reemplazar.\nUsa 'Generar más' para "
+                                    "agregar clips nuevos.")
+            return
+        if reemplazar and QMessageBox.question(
                 self, "Volver a generar",
-                f"Se borrarán los {len(clips)} clips de este proyecto y se buscarán "
-                f"{self.n_clips.value()} momentos DISTINTOS.\n\n¿Continuar?") != QMessageBox.Yes:
+                f"Se borrarán {len(borrar)} clip{'' if len(borrar) == 1 else 's'} y se buscarán "
+                f"{self.n_clips.value()} momentos DISTINTOS."
+                + (f"\n\nSe conservan tus {len(marcados)} clip{'' if len(marcados) == 1 else 's'} "
+                   "marcado" + ("" if len(marcados) == 1 else "s") + "." if marcados else "")
+                + "\n\n¿Continuar?") != QMessageBox.Yes:
             return
         usados = motor.tramos_usados(datos)
         if reemplazar:
             self.player.stop()
             self.player.setSource(QUrl())
             QApplication.processEvents()          # Windows: soltar el video antes de borrarlo
-            for c in clips:
+            for c in borrar:
                 (carpeta / c["archivo"]).unlink(missing_ok=True)
                 (carpeta / c["archivo"]).with_suffix(".jpg").unlink(missing_ok=True)
                 (carpeta / c["archivo"].replace(".mp4", "_sin_musica.mp4")).unlink(missing_ok=True)
-            datos["usados"], datos["clips"] = usados, []
+            datos["usados"], datos["clips"] = usados, marcados
             motor.guardar_proyecto(carpeta, datos)
             self._cambiar_proyecto(self.historial.currentIndex())
         self._seleccionar_despues = len(datos.get("clips", []))   # el primer clip nuevo
@@ -1381,9 +1391,7 @@ class Ventana(QMainWindow):
         clips = self.datos_proyecto.get("clips", [])
         for b in (self.btn_mas, self.btn_otra_vez):
             b.setEnabled(self.hilo is None)
-        self.lbl_proyecto.setText(f"{self.datos_proyecto.get('titulo', '')}  ·  "
-                                  f"{len(clips)} clip{'' if len(clips) == 1 else 's'} · "
-                                  f"{self.datos_proyecto.get('creado', '')}")
+        self._texto_proyecto()
         self.lista.clear()
         for i, c in enumerate(clips, 1):
             mini = self.proyecto_actual / Path(c["archivo"]).with_suffix(".jpg").name
@@ -1393,6 +1401,7 @@ class Ventana(QMainWindow):
                 "sub": f"Desde {c['inicio']}  ·  {c['duracion_s']:.0f} s",
                 "puntaje": c["puntaje"],
                 "pixmap": QPixmap(str(mini)) if mini.exists() else None,
+                "marcado": bool(c.get("marcado")),
             })
             item.setToolTip(c.get("lo_que_dices", "")[:200])
             self.lista.addItem(item)
@@ -1401,6 +1410,69 @@ class Ventana(QMainWindow):
             self.lista.setCurrentRow(0)
         else:
             self._habilitar_clip(False)
+
+    def _texto_proyecto(self):
+        clips = self.datos_proyecto.get("clips", [])
+        marcados = sum(1 for c in clips if c.get("marcado"))
+        self.lbl_proyecto.setText(f"{self.datos_proyecto.get('titulo', '')}  ·  "
+                                  f"{len(clips)} clip{'' if len(clips) == 1 else 's'}"
+                                  + (f" ({marcados} marcado{'' if marcados == 1 else 's'})"
+                                     if marcados else "")
+                                  + f" · {self.datos_proyecto.get('creado', '')}")
+
+    # --- clips marcados ("los buenos") ---
+    def _alternar_marca(self, fila: int | None = None):
+        fila = self.lista.currentRow() if fila is None else fila
+        clips = self.datos_proyecto.get("clips", [])
+        if not (0 <= fila < len(clips)):
+            return
+        self._poner_marca([fila], not clips[fila].get("marcado"))
+
+    def _poner_marca(self, filas, si: bool, guardar=True):
+        clips = self.datos_proyecto["clips"]
+        for f in filas:
+            if si:
+                clips[f]["marcado"] = True
+            else:
+                clips[f].pop("marcado", None)
+            item = self.lista.item(f)
+            if item:
+                d = dict(item.data(Qt.UserRole))
+                d["marcado"] = si
+                item.setData(Qt.UserRole, d)
+        if guardar:
+            motor.guardar_proyecto(self.proyecto_actual, self.datos_proyecto)
+        self._texto_proyecto()
+        self._estado_marcar()
+
+    def _estado_marcar(self):
+        clips = self.datos_proyecto.get("clips", []) if self.datos_proyecto else []
+        fila = self.lista.currentRow()
+        si = 0 <= fila < len(clips) and bool(clips[fila].get("marcado"))
+        con_icono(self.btn_marcar, "bookmark-lleno" if si else "bookmark", "acento" if si else "texto2")
+        self.btn_marcar.setToolTip("Quitar de los marcados (M)" if si else
+                                   "Marcar como bueno (M): luego puedes aplicarle cambios\n"
+                                   "solo a los marcados, exportarlos y conservarlos al volver a generar")
+
+    def _menu_clip(self, pos):
+        item = self.lista.itemAt(pos)
+        if not item:
+            return
+        fila = self.lista.row(item)
+        self.lista.setCurrentRow(fila)
+        marcado = self.datos_proyecto["clips"][fila].get("marcado")
+        menu = QMenu(self)
+        menu.addAction(ic("bookmark", "texto2", 16), "Quitar marca" if marcado else "Marcar como bueno",
+                       lambda: self._alternar_marca(fila))
+        menu.addAction(ic("pencil", "texto2", 16), "Editar clip", self._editar_clip)
+        menu.addAction(ic("send", "texto2", 16), "Publicar", self._publicar)
+        menu.addSeparator()
+        menu.addAction("Marcar todos", lambda: self._poner_marca(range(self.lista.count()), True))
+        menu.addAction("Quitar todas las marcas",
+                       lambda: self._poner_marca(range(self.lista.count()), False))
+        menu.addSeparator()
+        menu.addAction(ic("trash-2", "peligro", 16), "Eliminar clip", self._eliminar_clip)
+        menu.exec(self.lista.viewport().mapToGlobal(pos))
 
     def _clip_actual(self) -> Path | None:
         fila = self.lista.currentRow()
@@ -1415,6 +1487,7 @@ class Ventana(QMainWindow):
             self._habilitar_clip(False)
             return
         c = clips[fila]
+        self._estado_marcar()
         self.lbl_clip.setText(f"Clip {fila + 1}")
         self.detalle.setText(f"Desde {c['inicio']}  ·  {c['duracion_s']:.0f} s")
         self.detalle.setToolTip(c["archivo"])
@@ -1425,7 +1498,7 @@ class Ventana(QMainWindow):
 
     def _habilitar_clip(self, si: bool):
         for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar, self.btn_play,
-                  self.btn_editar, self.btn_publicar):
+                  self.btn_editar, self.btn_publicar, self.btn_marcar):
             b.setEnabled(si)
         if not si:
             self.lbl_clip.setText("Selecciona un clip")
@@ -1508,15 +1581,20 @@ class Ventana(QMainWindow):
             clip["musica"] = r["musica"]
         else:
             clip.pop("musica", None)
-        if r["todos"]:
+        # --- a que clips se copia el estilo/camara/marca ---
+        # Subtitulos, recorte y musica son SIEMPRE solo de este clip (cada clip dice cosas distintas).
+        clip["marcado"] = True        # si lo editaste, es de los buenos: queda marcado
+        if r["aplicar"] == "todos":
             datos["estilo"], datos["diseno"] = r["estilo"], r["diseno"]
             for c in clips:
                 c.pop("estilo", None)
                 c.pop("diseno", None)
             indices = list(range(len(clips)))
         else:
-            clips[fila]["estilo"], clips[fila]["diseno"] = r["estilo"], r["diseno"]
-            indices = [fila]
+            indices = [i for i, c in enumerate(clips)
+                       if i == fila or (r["aplicar"] == "marcados" and c.get("marcado"))]
+            for i in indices:        # copia propia: los demas clips no cambian
+                clips[i]["estilo"], clips[i]["diseno"] = dict(r["estilo"]), json.loads(json.dumps(r["diseno"]))
         motor.guardar_proyecto(self.proyecto_actual, datos)
         self._rerenderizar(indices, seleccionar=fila)
 
@@ -1578,12 +1656,27 @@ class Ventana(QMainWindow):
     def _exportar_todos(self):
         if not self.proyecto_actual:
             return
-        d = QFileDialog.getExistingDirectory(self, "Exportar todos los clips a...",
+        clips = self.datos_proyecto.get("clips", [])
+        marcados = [c for c in clips if c.get("marcado")]
+        if marcados and len(marcados) < len(clips):
+            caja = QMessageBox(QMessageBox.Question, "Exportar", "¿Qué clips quieres exportar?",
+                               parent=self)
+            b_marc = caja.addButton(f"Solo los marcados ({len(marcados)})", QMessageBox.AcceptRole)
+            caja.addButton(f"Todos ({len(clips)})", QMessageBox.AcceptRole)
+            caja.addButton("Cancelar", QMessageBox.RejectRole)
+            caja.exec()
+            if caja.buttonRole(caja.clickedButton()) == QMessageBox.RejectRole:
+                return
+            if caja.clickedButton() is not b_marc:
+                marcados = clips
+        else:
+            marcados = clips
+        d = QFileDialog.getExistingDirectory(self, "Exportar clips a...",
                                              str(Path.home() / "Downloads"))
         if not d:
             return
         n = 0
-        for c in self.datos_proyecto.get("clips", []):
+        for c in marcados:
             shutil.copy2(self.proyecto_actual / c["archivo"], Path(d) / c["archivo"])
             n += 1
         self.estado.setText(f"{n} clips exportados a {d}")

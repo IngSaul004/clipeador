@@ -32,6 +32,8 @@ ESTILO_DEFAULT = {
     "altura": 0.72,          # 0 = arriba, 1 = abajo (donde queda el borde inferior del texto)
     "palabras": 3,           # palabras por subtitulo (frases cortas = estilo Shorts/TikTok)
     "censurar": False,       # "puta" -> "p**a" en los subtitulos (el audio no cambia)
+    "marca": False,          # mostrar la marca del canal (logo + nombre). Solo si el usuario quiere
+    "marca_pos": "arriba",   # "arriba" o "medio" (en la union camara/juego)
 }
 
 # raices de groserias para censurar (se compara cada palabra sin acentos)
@@ -487,6 +489,44 @@ def preparar_fuente(estilo: dict, carpeta: Path) -> str | None:
 # ---------------------------------------------------------------------------
 # Renderizar
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Marca del canal (logo + nombre arriba del clip)
+# ---------------------------------------------------------------------------
+def ruta_marca() -> Path:
+    """La imagen de la marca la dibuja la app (marca.py) y se reutiliza en todos los clips."""
+    from motor import carpeta_datos
+    return carpeta_datos() / "marca.png"
+
+
+def marca_activa(estilo) -> Path | None:
+    ruta = ruta_marca()
+    return ruta if estilo.get("marca") and ruta.exists() else None
+
+
+def _y_marca(diseno, W, H, alto, posicion) -> str:
+    """Altura de la marca. 'arriba' deja libre la franja donde TikTok/Shorts ponen sus botones.
+    'medio' la centra en la union entre la camara y el juego (como muchos clips de streamers)."""
+    if posicion == "medio" and alto == ALTO_V:
+        cam = diseno.get("camara")
+        if diseno.get("modo") == "camara" and cam:
+            _, _, cw, ch = cam
+            costura = min(max(_par(ANCHO_V * ch / cw), 420), 900)
+        else:
+            costura = (ALTO_V - _par(ANCHO_V * H / W)) // 2      # borde de arriba del juego
+        return f"{costura}-h/2"
+    return str(round(alto * 0.065))
+
+
+def _con_marca(filtro_v: str, entrada: int, diseno, W, H, ancho, alto, estilo) -> str:
+    """Pone la imagen de la marca (entrada N de ffmpeg) encima del video ya armado."""
+    k = min(ancho, alto) / ANCHO_V                 # la imagen se dibuja para 1080 de ancho
+    escala = f"scale=iw*{k:.4f}:-1," if abs(k - 1) > 0.01 else ""
+    y = _y_marca(diseno, W, H, alto, estilo.get("marca_pos", "arriba"))
+    base = filtro_v[: -len("[vout]")]
+    return (f"{base}[vbase];[{entrada}:v]{escala}format=rgba[marca];"
+            f"[vbase][marca]overlay=x=(W-w)/2:y={y}[vout]")
+
+
 def _filtro_completo(diseno, W, H, ass: Path | None, fuentes: str | None, fps: int | None = None):
     filtro, ancho, alto = construir_filtro(diseno, W, H)
     if ass:
@@ -511,12 +551,17 @@ def renderizar_clip(video, inicio, fin, salida: Path, diseno, subs, estilo, dims
         escribir_ass(subs, estilo, ancho, alto, ass)
     fuentes = preparar_fuente(estilo, carpeta) if subs else None
     filtro_v, _, _ = _filtro_completo(diseno, W, H, ass, fuentes, fps)
+    marca = marca_activa(estilo)
+    entradas = _entradas(video, inicio, duracion, musica, carpeta)
+    if marca:
+        filtro_v = _con_marca(filtro_v, 2 if musica else 1, diseno, W, H, ancho, alto, estilo)
+        entradas += ["-i", str(marca)]
     filtro_a = filtro_audio(_tiene_audio(video), pista_audio, musica, duracion)
     filtro = filtro_v + (";" + filtro_a if filtro_a else "")
     temporal = salida.with_name(salida.stem + ".tmp.mp4")
 
     def codificar(nvenc):
-        ejecutar_ffmpeg([*_entradas(video, inicio, duracion, musica, carpeta),
+        ejecutar_ffmpeg([*entradas,
                          "-filter_complex", filtro,
                          "-map", "[vout]", *(["-map", "[aout]"] if filtro_a else []),
                          *parametros_exportacion(fps, nvenc), "-t", f"{duracion:.2f}",
@@ -568,8 +613,13 @@ def vista_previa(video, tiempo, salida_jpg: Path, diseno, texto, estilo, dims=No
         escribir_ass([{"i": 0, "f": 10, "t": texto}], estilo, ancho, alto, ass)
     fuentes = preparar_fuente(estilo, carpeta) if texto else None
     filtro, _, _ = _filtro_completo(diseno, W, H, ass, fuentes)
+    marca = marca_activa(estilo)
+    extra = []
+    if marca:
+        filtro = _con_marca(filtro, 1, diseno, W, H, ancho, alto, estilo)
+        extra = ["-i", str(marca)]
     try:
-        ejecutar_ffmpeg(["-ss", f"{max(tiempo, 0):.2f}", "-i", str(video), "-frames:v", "1",
+        ejecutar_ffmpeg(["-ss", f"{max(tiempo, 0):.2f}", "-i", str(video), *extra, "-frames:v", "1",
                          "-filter_complex", filtro, "-map", "[vout]", "-q:v", "3",
                          salida_jpg.name], cwd=carpeta)
     finally:
