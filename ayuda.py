@@ -230,6 +230,22 @@ OPCIONES = {
                  "su tamaño.<br><br>Incluye toda tu cámara pero nada del juego, así no se "
                  "repite el juego arriba y abajo.",
     },
+    "palabras_clave": {
+        "titulo": "Palabras clave",
+        "corto": "Agrega las palabras que TÚ dices cuando pasa algo bueno.",
+        "largo": "La IA da más puntos a los momentos donde dices ciertas palabras. La app trae "
+                 "las del español de México (\"no manches\", \"lo logré\", groserías...), pero "
+                 "cada quien habla distinto.<br><br>"
+                 "• <b>Agrega tus frases</b>: tus muletillas, el nombre de tu comunidad, la "
+                 "jerga de tu juego.<br>"
+                 "• <b>Importancia</b>: Baja, Media, Alta, Muy alta. <b>Restar</b> sirve para lo "
+                 "que NO quieres en clips (anuncios, saludos).<br>"
+                 "• <b>Paquetes</b>: inglés, España, Argentina, Minecraft, shooters...<br>"
+                 "• Usa <b>*</b> para cualquier final (<i>hostia*</i>) y <b>|</b> para "
+                 "alternativas (<i>omg|oh my god</i>).<br><br>"
+                 "Bonus: las palabras también le enseñan a la IA cómo se escriben (nombres, "
+                 "términos del juego) en las transcripciones nuevas.",
+    },
     "ed_aplicar": {
         "titulo": "¿A qué clips se aplican los cambios?",
         "corto": "Elige si el estilo va solo a este clip, a los marcados o a todos.",

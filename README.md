@@ -120,6 +120,7 @@ motor.py        → QUÉ cortar: descargar, transcribir, puntuar, elegir momento
 render.py       → CÓMO se ve: detectar webcam, diseño vertical, subtítulos .ass, fuentes, ffmpeg.
 app.py          → la app de escritorio (PySide6). Le pide el trabajo al motor en otro hilo.
 editor.py       → la ventana "Editar clip" (subtítulos, estilo, cámara, recorte, música, marca).
+palabras_ui.py  → la ventana "Palabras clave" (tus palabras, importancia y paquetes).
 marca.py        → dibuja la "marca del canal" (logo + nombre) que va arriba del clip.
 musica.py       → búsqueda de música libre (Openverse), licencias y créditos.
 musica_ui.py    → la ventana "Música libre para monetizar" (buscar, escuchar, descargar).

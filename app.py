@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFil
 import actualizador
 import ayuda
 import ayuda_ui
+import palabras_ui
 import publicar_ui
 from ayuda_ui import BotonAyuda, con_ayuda, descripcion, titulo_opcion
 import editor
@@ -861,6 +862,15 @@ class Ventana(QMainWindow):
         fila.addWidget(BotonAyuda("gpu"))
         v.addWidget(chip)
 
+        # --- palabras clave propias ---
+        fila = QHBoxLayout()
+        self.btn_palabras = boton("Palabras clave", "hash", tip=ayuda.OPCIONES["palabras_clave"]["corto"])
+        self.btn_palabras.clicked.connect(self._palabras)
+        fila.addWidget(self.btn_palabras, 1)
+        fila.addWidget(BotonAyuda("palabras_clave"))
+        v.addLayout(fila)
+        self._texto_palabras()
+
         # --- filtros ---
         v.addSpacing(6)
         v.addWidget(subseccion("Qué ignorar"))
@@ -1126,6 +1136,15 @@ class Ventana(QMainWindow):
         self.audio.setVolume(lineal)
         self.ajustes.setValue("volumen", self.volumen.value())
 
+    def _palabras(self):
+        if palabras_ui.DialogoPalabras(self.ajustes, self).exec():
+            self._texto_palabras()
+            self._estado("Palabras clave guardadas. Se usan en la próxima generación.", "ok")
+
+    def _texto_palabras(self):
+        n = len(palabras_ui.leer(self.ajustes)["extra"])
+        self.btn_palabras.setText(f"Palabras clave ({n} tuyas)" if n else "Palabras clave")
+
     def _limpiar_carga(self):
         """Borra el registro, la barra y los pasos de la ultima generacion (ya no aplican)."""
         if self.hilo:
@@ -1247,6 +1266,8 @@ class Ventana(QMainWindow):
             pista_voz=self.pista.currentData() if not self.pista.isHidden() else 0,
             ignorar_musica=self.musica.isChecked(), saltar_inicio_min=self.saltar_inicio.value(),
             saltar_final_min=self.saltar_final.value())
+        pal = palabras_ui.leer(self.ajustes)
+        datos.update(palabras_extra=pal["extra"], contar_groserias=pal["groserias"])
         datos.update(extra)
         return Opciones(**datos)
 

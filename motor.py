@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.10.1"
+APP_VERSION = "1.11.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -75,9 +75,48 @@ PATRONES = _compilar(PALABRAS_CLAVE) + _compilar(GROSERIAS, PESO_GROSERIAS)
 PATRONES_GROSERIAS = _compilar(GROSERIAS)
 
 
-def puntos_de_texto(texto: str) -> float:
+def patron_usuario(texto: str) -> re.Pattern | None:
+    """Convierte lo que escribe el usuario en una busqueda segura (sin regex que aprender):
+       "no way"        -> la frase exacta (sin importar mayusculas, acentos ni espacios dobles)
+       "hostia*"       -> * = cualquier final: hostia, hostias, hostiaaa
+       "omg|oh my god" -> | = cualquiera de las dos"""
+    partes = []
+    for alternativa in texto.split("|"):
+        t = sin_acentos(alternativa.strip())
+        if not t:
+            continue
+        t = re.escape(t).replace(r"\*", r"\w*")
+        partes.append(re.sub(r"(\\ )+", r"\\s+", t))
+    if not partes:
+        return None
+    # (?<!\w) y (?!\w) en vez de \b: funcionan aunque la frase termine en "!" o un numero
+    return re.compile(rf"(?<!\w)(?:{'|'.join(partes)})(?!\w)")
+
+
+def patrones(extra: dict | None = None, groserias: bool = True) -> list:
+    """Palabras incluidas + las del usuario. Peso negativo = RESTA (anuncios, saludos...)."""
+    lista = _compilar(PALABRAS_CLAVE) + (_compilar(GROSERIAS, PESO_GROSERIAS) if groserias else [])
+    for texto, peso in (extra or {}).items():
+        r = patron_usuario(texto)
+        if r is not None:
+            lista.append((r, float(peso)))
+    return lista
+
+
+def palabras_para_whisper(extra: dict | None, limite=25) -> str:
+    """Las palabras propias (nombres, jerga del juego) le ensenan a Whisper como escribirlas."""
+    vistas = []
+    for texto, peso in (extra or {}).items():
+        for alt in texto.split("|"):
+            alt = alt.replace("*", "").strip()
+            if alt and float(peso) > 0 and alt.lower() not in (v.lower() for v in vistas):
+                vistas.append(alt)
+    return ", ".join(vistas[:limite])
+
+
+def puntos_de_texto(texto: str, lista=None) -> float:
     t = sin_acentos(texto)
-    puntos = sum(p * len(r.findall(t)) for r, p in PATRONES)
+    puntos = sum(p * len(r.findall(t)) for r, p in (lista or PATRONES))
     if "!" in texto or "?" in texto:
         puntos += 0.5
     return puntos
@@ -183,6 +222,8 @@ class Opciones:
     excluir: list = field(default_factory=list)   # [(inicio_s, fin_s)] tramos ya usados
     proyecto: Path | None = None # si se da, los clips nuevos se AGREGAN a este proyecto
     estilo: dict = field(default_factory=dict)
+    palabras_extra: dict = field(default_factory=dict)   # {"no way": 3, "suscribete": -3}
+    contar_groserias: bool = True
     carpeta_salida: Path = field(default_factory=carpeta_salida_default)
 
 
@@ -451,7 +492,9 @@ class Motor:
         segmentos, _ = m.transcribe(
             str(wav), language=self.o.idioma,
             word_timestamps=True,                          # tiempos por palabra = subtitulos exactos
-            initial_prompt=PROMPT_WHISPER.get(self.o.idioma),
+            initial_prompt=(" ".join(x for x in (PROMPT_WHISPER.get(self.o.idioma, ""),
+                                                 palabras_para_whisper(self.o.palabras_extra)) if x)
+                            or None),
             condition_on_previous_text=False,              # evita que el ruido genere "bucles" de texto
             vad_filter=True,
             vad_parameters={"threshold": 0.55, "min_silence_duration_ms": 400, "speech_pad_ms": 250},
@@ -503,11 +546,11 @@ class Motor:
         return np.clip((x - x.mean()) / x.std(), 0, None)
 
     @classmethod
-    def puntaje_por_segundo(cls, transcripcion, volumen, chat):
+    def puntaje_por_segundo(cls, transcripcion, volumen, chat, lista=None):
         n = len(volumen)
         voz = np.zeros(n)
         for s in transcripcion:
-            puntos = puntos_de_texto(s["texto"])
+            puntos = puntos_de_texto(s["texto"], lista)
             a, b = int(s["inicio"]), min(int(math.ceil(s["fin"])), n)
             if puntos and b > a:
                 voz[a:b] += puntos
@@ -559,7 +602,8 @@ class Motor:
         self._revisar()
         self.avisar(76, "Buscando los mejores momentos...")
         puntaje = self.puntaje_por_segundo(transcripcion, volumen,
-                                           self.actividad_chat(chat, len(volumen)))
+                                           self.actividad_chat(chat, len(volumen)),
+                                           patrones(self.o.palabras_extra, self.o.contar_groserias))
         puntaje_real = puntaje.copy()   # para el reporte (sin las zonas prohibidas)
         # zonas prohibidas: musica, inicio y final -> puntaje muy negativo (nunca se eligen)
         prohibido = np.zeros(len(puntaje), dtype=bool)

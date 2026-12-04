@@ -1,3 +1,13 @@
+## Clipeador v1.11.0
+
+### 🗣️ Tus propias palabras clave
+- Nuevo botón **Palabras clave** en *Inteligencia artificial*: agrega lo que tú dices cuando pasa algo bueno y elige su importancia (Baja, Media, Alta, Muy alta).
+- **Restar**: para que no salgan clips de anuncios o saludos ("suscríbete", "código de descuento"…).
+- **Paquetes listos**: gaming en inglés, España, Argentina, Minecraft, shooters/Fortnite y anuncios.
+- Fácil de escribir: `*` = cualquier final (`hostia*`) y `|` = una u otra (`omg|oh my god`). Acentos y mayúsculas no importan.
+- Opción para **no contar las groserías** (para contenido familiar).
+- Tus palabras también ayudan a la IA a **escribir bien** nombres y términos del juego en las transcripciones nuevas.
+
 ## Clipeador v1.10.1
 
 ### 🐞 Correcciones
