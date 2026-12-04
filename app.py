@@ -19,7 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QKeySequence,
                            QPainter, QPainterPath, QPen, QPixmap, QShortcut)
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QtAudio
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -1068,10 +1068,14 @@ class Ventana(QMainWindow):
         fila.addWidget(IconoLabel("volume-2", "tenue", 16))
         self.volumen = QSlider(Qt.Horizontal)
         self.volumen.setRange(0, 100)
-        self.volumen.setValue(80)
+        self.volumen.setValue(int(self.ajustes.value("volumen", 60)))
         self.volumen.setFixedWidth(80)
-        self.volumen.valueChanged.connect(lambda x: self.audio.setVolume(x / 100))
-        self.audio.setVolume(0.8)
+        self.volumen.setToolTip("Volumen de la vista previa (se recuerda)")
+        self.volumen.valueChanged.connect(self._aplicar_volumen)
+        # algunos sistemas reinician el volumen al cambiar de video: lo volvemos a poner cada vez
+        self.player.sourceChanged.connect(self._aplicar_volumen)
+        self.player.mediaStatusChanged.connect(self._aplicar_volumen)
+        self._aplicar_volumen()
         fila.addWidget(self.volumen)
         v.addLayout(fila)
 
@@ -1111,6 +1115,25 @@ class Ventana(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_Space), self, self._play_pausa_si_no_escribe)
         QShortcut(QKeySequence(Qt.Key_M), self, self._marcar_si_no_escribe)
         return p
+
+    def _aplicar_volumen(self, *_):
+        """El oido no es lineal: con la escala logaritmica, la mitad del control SE OYE a la mitad."""
+        lineal = QtAudio.convertVolume(self.volumen.value() / 100, QtAudio.LogarithmicVolumeScale,
+                                       QtAudio.LinearVolumeScale)
+        # Qt ignora setVolume si el valor es igual al que "cree" tener; con un empujoncito
+        # obligamos a que el sistema de audio lo vuelva a aplicar de verdad
+        self.audio.setVolume(min(lineal + 0.001, 1.0) if lineal < 1 else 0.999)
+        self.audio.setVolume(lineal)
+        self.ajustes.setValue("volumen", self.volumen.value())
+
+    def _limpiar_carga(self):
+        """Borra el registro, la barra y los pasos de la ultima generacion (ya no aplican)."""
+        if self.hilo:
+            return                       # si se esta generando, eso si importa
+        self.registro.clear()
+        self.barra.setValue(0)
+        self.pasos.hide()
+        self._estado("Listo para trabajar.")
 
     def _marcar_si_no_escribe(self):
         if not isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QSpinBox)):
@@ -1693,6 +1716,7 @@ class Ventana(QMainWindow):
         clip.unlink(missing_ok=True)
         clip.with_suffix(".jpg").unlink(missing_ok=True)
         clip.with_name(clip.stem + "_sin_musica.mp4").unlink(missing_ok=True)
+        self._limpiar_carga()
         self._cambiar_proyecto(self.historial.currentIndex())
 
     def _eliminar_proyecto(self):
@@ -1705,6 +1729,7 @@ class Ventana(QMainWindow):
         QApplication.processEvents()
         shutil.rmtree(self.proyecto_actual, ignore_errors=True)
         self.proyecto_actual = None
+        self._limpiar_carga()
         self._refrescar_historial()
 
     def closeEvent(self, e):

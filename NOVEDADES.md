@@ -1,3 +1,10 @@
+## Clipeador v1.10.1
+
+### 🐞 Correcciones
+- **Volumen del reproductor**: ya no se dispara al máximo al cargar clips nuevos. Se vuelve a aplicar cada vez que cambia el video y **se recuerda** entre sesiones.
+- El control de volumen ahora usa una **escala como la del oído** (logarítmica): a la mitad se escucha a la mitad.
+- Al **eliminar un clip o un proyecto** se limpia la información de la última carga (registro, barra y estado).
+
 ## Clipeador v1.10.0
 
 ### 🔖 Marca tus mejores clips
