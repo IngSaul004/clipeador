@@ -14,7 +14,7 @@ segundos de mas a cada lado para poder alargar el clip: "desfase" es donde empie
 import copy
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPointF, QProcess, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QtAudio
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
@@ -111,15 +111,17 @@ class TextoSubtitulo(QGraphicsItem):
 
 class VistaVideo(QGraphicsView):
     """El video, siempre completo dentro del espacio disponible. Arrastra el subtitulo para
-    subirlo o bajarlo; un clic en cualquier otro lado reproduce o pausa."""
+    subirlo o bajarlo, o la marca de tu canal para ponerla donde quieras. Un clic en cualquier
+    otro lado reproduce o pausa."""
     clic = Signal()
     altura = Signal(float)         # nueva posicion vertical del texto (0 a 1)
-    altura_lista = Signal()
+    marca_movida = Signal(float, float)      # centro de la marca (0 a 1)
 
     def __init__(self):
         super().__init__()
-        self.texto = None
-        self._arrastre = None
+        self.texto = self.marca = None
+        self._arrastre = self._arrastre_marca = None
+        self.guias = (False, False)      # lineas de "esta centrado" mientras mueves la marca
         self.setFrameShape(QFrame.NoFrame)
         self.setMinimumSize(220, 260)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -141,27 +143,54 @@ class VistaVideo(QGraphicsView):
     def _sobre_texto(self, pos):
         return bool(self.texto) and self.texto.zona().contains(self.mapToScene(pos))
 
+    def _sobre_marca(self, pos):
+        return bool(self.marca) and self.marca.isVisible() and \
+            self.marca.sceneBoundingRect().adjusted(-4, -4, 4, 4).contains(self.mapToScene(pos))
+
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
         pos = e.position().toPoint()
-        if self._sobre_texto(pos):
+        if self._sobre_marca(pos):
+            self._arrastre_marca = self.mapToScene(pos) - self.marca.sceneBoundingRect().center()
+            self.setCursor(Qt.ClosedHandCursor)
+        elif self._sobre_texto(pos):
             self._arrastre = self.mapToScene(pos).y() - self.texto.base()
         else:
             self.clic.emit()
 
     def mouseMoveEvent(self, e):
         pos = e.position().toPoint()
-        if self._arrastre is None:
-            self.setCursor(Qt.SizeVerCursor if self._sobre_texto(pos) else Qt.ArrowCursor)
-            return
-        y = self.mapToScene(pos).y() - self._arrastre
-        self.altura.emit(min(max(y / self.sceneRect().height(), 0.10), 0.97))
+        r = self.sceneRect()
+        if self._arrastre_marca is not None:
+            c = self.mapToScene(pos) - self._arrastre_marca
+            m = self.marca.sceneBoundingRect()
+            # sin salirse del video, y con iman al centro
+            x = min(max(c.x(), m.width() / 2), r.width() - m.width() / 2) / r.width()
+            y = min(max(c.y(), m.height() / 2), r.height() - m.height() / 2) / r.height()
+            self.guias = (abs(x - .5) < .02, abs(y - .5) < .015)
+            self.marca_movida.emit(.5 if self.guias[0] else x, .5 if self.guias[1] else y)
+            self.viewport().update()
+        elif self._arrastre is not None:
+            y = self.mapToScene(pos).y() - self._arrastre
+            self.altura.emit(min(max(y / r.height(), 0.10), 0.97))
+        else:
+            self.setCursor(Qt.OpenHandCursor if self._sobre_marca(pos) else
+                           Qt.SizeVerCursor if self._sobre_texto(pos) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _):
-        if self._arrastre is not None:
-            self._arrastre = None
-            self.altura_lista.emit()
+        self._arrastre = self._arrastre_marca = None
+        self.guias = (False, False)
+        self.setCursor(Qt.ArrowCursor)
+        self.viewport().update()
+
+    def drawForeground(self, p, _rect):
+        r = self.sceneRect()
+        p.setPen(QPen(QColor("#64D2FF"), 0))
+        if self.guias[0]:
+            p.drawLine(QPointF(r.center().x(), r.top()), QPointF(r.center().x(), r.bottom()))
+        if self.guias[1]:
+            p.drawLine(QPointF(r.left(), r.center().y()), QPointF(r.right(), r.center().y()))
 
 
 class ReproductorSubtitulos(QWidget):
@@ -205,6 +234,7 @@ class ReproductorSubtitulos(QWidget):
         self.marca.setTransformationMode(Qt.SmoothTransformation)
         self.marca.setZValue(2)
         self.escena.addItem(self.marca)
+        self.vista.marca = self.marca
 
         self.rep = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
@@ -467,7 +497,12 @@ class ReproductorSubtitulos(QWidget):
             y_px = float(y[:-4]) * h / alto - pix.height() * k / 2
         else:
             y_px = float(y) * h / alto
-        self.marca.setPos((w - pix.width() * k) / 2, y_px)
+        x_px = (w - pix.width() * k) / 2
+        if estilo.get("marca_pos") == "libre":
+            mw, mh = pix.width() * k, pix.height() * k
+            x_px = min(max(w * estilo["marca_x"] - mw / 2, 0), w - mw)
+            y_px = min(max(h * estilo["marca_y"] - mh / 2, 0), h - mh)
+        self.marca.setPos(x_px, y_px)
 
     # -- limpieza -------------------------------------------------------------
     def cancelar_proceso(self):

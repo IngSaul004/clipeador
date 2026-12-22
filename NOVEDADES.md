@@ -1,3 +1,18 @@
+## Clipeador v1.14.0
+
+### ✨ Diseño nuevo: más simple, compacto y moderno
+- Dos pantallas: **Crear** y **Mis clips**. Solo ves lo que necesitas en cada momento.
+- Para empezar basta con **pegar el link y presionar Crear clips**. Lo avanzado está en *Más opciones*.
+- El avance aparece abajo solo mientras trabaja, y al terminar te lleva a tus clips.
+- Lista de clips más compacta: ahora lees **lo que dices** en cada uno.
+- Interruptores, botones − / + y colores nuevos en tema claro y oscuro.
+- Editor más limpio: herramientas con nombre bajo el icono y botón **Guardar** arriba.
+
+### 📍 Pon tu marca donde quieras
+- **Arrastra la marca de tu canal sobre el video.** Se pega al centro y no se sale del cuadro.
+
+> Actualización **pequeña** (solo código).
+
 ## Clipeador v1.13.0
 
 ### 🎬 Nuevo editor con línea de tiempo

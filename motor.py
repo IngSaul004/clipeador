@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.13.0"
+APP_VERSION = "1.14.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -821,7 +821,7 @@ class Motor:
                 self.avisar(77, f"Webcam encontrada en {diseno['camara']} (x, y, ancho, alto).")
             else:
                 self.avisar(77, "No se encontro webcam: se usa juego completo. "
-                                "Puedes marcarla a mano en 'Editar clip'.")
+                                "Puedes marcarla a mano en 'Editar'.")
         estilo = {**render.ESTILO_DEFAULT, **(previo.get("estilo") or self.o.estilo or {})}
 
         if previo:

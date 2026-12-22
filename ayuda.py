@@ -45,14 +45,14 @@ OPCIONES = {
                  "y el juego abajo. Es el formato más popular en TikTok.<br>"
                  "• <b>Juego completo</b>: todo el video centrado con un fondo difuminado.<br>"
                  "• <b>Horizontal</b>: tal cual, para YouTube normal o recopilaciones.<br><br>"
-                 "Si la cámara no queda bien, la corriges en <b>Editar clip → Cámara</b>.",
+                 "Si la cámara no queda bien, la corriges en <b>Editar → Cámara</b>.",
     },
     "subtitulos": {
         "titulo": "Subtítulos automáticos",
         "corto": "Pone lo que dices como texto en el video.",
         "largo": "Los subtítulos aumentan mucho la retención: <b>la mayoría ve los Shorts sin "
                  "sonido</b>.<br><br>Salen en frases cortas, sincronizadas palabra por palabra. "
-                 "Puedes editar el texto, la fuente y los colores en <b>Editar clip</b>.",
+                 "Puedes editar el texto, la fuente y los colores en <b>Editar</b>.",
     },
     "modelo": {
         "titulo": "Modelo de IA (Whisper)",
@@ -146,12 +146,12 @@ OPCIONES = {
                  "<b>marcados</b> o a <b>todos</b>.",
     },
     "generar_mas": {
-        "titulo": "Generar más / Volver a generar",
+        "titulo": "Sacar más clips / Cambiar por otros",
         "corto": "Saca clips nuevos del mismo directo, sin repetir momentos.",
         "largo": "La app recuerda qué partes del directo ya se usaron en clips, <b>incluidos los "
                  "que borraste</b>, y nunca las vuelve a usar.<br><br>"
-                 "• <b>Generar más</b>: conserva tus clips y agrega otros nuevos.<br>"
-                 "• <b>Volver a generar</b>: borra los clips actuales y saca otros distintos. "
+                 "• <b>Sacar más clips</b>: conserva tus clips y agrega otros nuevos.<br>"
+                 "• <b>Cambiar por otros clips</b> (menú ···): borra los clips actuales y saca otros distintos. "
                  "Los clips <b>marcados</b> (el marcador de la tarjeta) <b>se conservan</b>.<br><br>"
                  "Usa las opciones de la izquierda (cantidad, duración...). Es rápido porque "
                  "reutiliza la descarga y la transcripción.",
@@ -300,7 +300,7 @@ OPCIONES = {
                  "• Los subtítulos se recalculan solos con lo que ya transcribió la IA.<br>"
                  "• Mínimo 3 s. Para Shorts y TikTok lo ideal son <b>20-35 s</b>; YouTube Shorts "
                  "acepta hasta 3 minutos.<br>"
-                 "• El tramo nuevo se marca como usado, así \"Generar más\" no lo repite.",
+                 "• El tramo nuevo se marca como usado, así \"Sacar más clips\" no lo repite.",
     },
     "ed_musica": {
         "titulo": "Música de fondo",
@@ -358,18 +358,19 @@ BIENVENIDA = [
      "ríes, gritas, explotas o el chat se vuelve loco.<br><br>Después los convierte en clips "
      "<b>verticales con subtítulos</b>, listos para TikTok y YouTube Shorts."),
     ("link", "1. Pega tu directo",
-     "Copia el link de tu directo de <b>YouTube, Twitch o Kick</b> y pégalo arriba a la "
-     "izquierda. También puedes abrir tu <b>grabación de OBS</b>.<br><br>"
-     "¿No sabes qué significa una opción? Haz clic en el <b>?</b> que tiene al lado."),
+     "Copia el link de tu directo de <b>YouTube, Twitch o Kick</b> y pégalo en la "
+     "pantalla <b>Crear</b>. También puedes abrir tu <b>grabación de OBS</b>.<br><br>"
+     "Las opciones que ves ya vienen listas: puedes dejarlas así. Si quieres ajustar más, "
+     "abre <b>Más opciones</b>."),
     ("sparkles", "2. Genera los clips",
-     "Presiona <b>Generar clips</b> y deja que trabaje. Verás cada paso: descargar, escuchar "
+     "Presiona <b>Crear clips</b> y deja que trabaje. Verás cada paso: descargar, escuchar "
      "tu voz, buscar momentos y crear los clips.<br><br>La primera vez tarda más porque "
      "descarga la IA. Si tienes tarjeta <b>NVIDIA</b>, actívala para que sea mucho más rápido."),
     ("pencil", "3. Revisa y edita",
-     "Tus clips aparecen en el centro, ordenados por el directo. Haz clic en uno para verlo.<br><br>"
-     "Con <b>Editar clip</b> cambias los subtítulos, la fuente, los colores o el recuadro de tu "
-     "cámara. Con el botón de descarga lo guardas donde quieras.<br><br>"
-     "La guía completa está siempre en el botón <b>Ayuda</b>."),
+     "Tus clips aparecen en <b>Mis clips</b>. Haz clic en uno para verlo.<br><br>"
+     "Con <b>Editar</b> cambias los subtítulos, la fuente, los colores o el recuadro de tu "
+     "cámara. En el menú <b>···</b> puedes guardarlo donde quieras.<br><br>"
+     "La guía completa está siempre en el botón <b>?</b> de arriba."),
 ]
 
 # Guia completa: (icono, titulo, contenido en HTML sencillo)

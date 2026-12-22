@@ -33,7 +33,9 @@ ESTILO_DEFAULT = {
     "palabras": 3,           # palabras por subtitulo (frases cortas = estilo Shorts/TikTok)
     "censurar": False,       # "puta" -> "p**a" en los subtitulos (el audio no cambia)
     "marca": False,          # mostrar la marca del canal (logo + nombre). Solo si el usuario quiere
-    "marca_pos": "arriba",   # "arriba" o "medio" (en la union camara/juego)
+    "marca_pos": "arriba",   # "arriba", "medio" (en la union camara/juego) o "libre"
+    "marca_x": 0.5,          # solo con "libre": centro de la marca, de 0 a 1
+    "marca_y": 0.1,
 }
 
 # raices de groserias para censurar (se compara cada palabra sin acentos)
@@ -527,10 +529,13 @@ def _con_marca(filtro_v: str, entrada: int, diseno, W, H, ancho, alto, estilo) -
     """Pone la imagen de la marca (entrada N de ffmpeg) encima del video ya armado."""
     k = min(ancho, alto) / ANCHO_V                 # la imagen se dibuja para 1080 de ancho
     escala = f"scale=iw*{k:.4f}:-1," if abs(k - 1) > 0.01 else ""
-    y = _y_marca(diseno, W, H, alto, estilo.get("marca_pos", "arriba"))
+    x, y = "(W-w)/2", _y_marca(diseno, W, H, alto, estilo.get("marca_pos", "arriba"))
+    if estilo.get("marca_pos") == "libre":     # donde la arrastraste, sin salirse del cuadro
+        x = f"'max(0,min(W-w,W*{float(estilo.get('marca_x', .5)):.4f}-w/2))'"
+        y = f"'max(0,min(H-h,H*{float(estilo.get('marca_y', .1)):.4f}-h/2))'"
     base = filtro_v[: -len("[vout]")]
     return (f"{base}[vbase];[{entrada}:v]{escala}format=rgba[marca];"
-            f"[vbase][marca]overlay=x=(W-w)/2:y={y}[vout]")
+            f"[vbase][marca]overlay=x={x}:y={y}[vout]")
 
 
 def _filtro_completo(diseno, W, H, ass: Path | None, fuentes: str | None, fps: int | None = None):

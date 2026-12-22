@@ -150,7 +150,7 @@ class DialogoPalabras(QDialog):
         v.addWidget(self.groserias)
 
         fila = QHBoxLayout()
-        nota = QLabel("Se usan al generar clips (también en “Generar más”, sin volver a transcribir).")
+        nota = QLabel("Se usan al generar clips (también en “Sacar más clips”, sin volver a transcribir).")
         nota.setObjectName("muy_tenue")
         nota.setWordWrap(True)
         fila.addWidget(nota, 1)

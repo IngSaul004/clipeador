@@ -15,14 +15,14 @@ import copy
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QKeySequence,
                            QPainter, QPen, QPixmap, QShortcut)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog,
                                QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox,
-                               QSplitter, QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolTip, QVBoxLayout, QWidget)
+                               QSplitter, QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 import ayuda_ui
 import marca as MC
@@ -47,11 +47,11 @@ def _c(rol, defecto):
 
 
 def _boton(texto, icono=None, nombre=None, rol=None):
-    b = QPushButton(texto)
+    b = QPushButton(f" {texto}" if texto and icono else texto)   # aire entre icono y texto
     if nombre:
         b.setObjectName(nombre)
     if icono:
-        b.setIcon(_ic(icono, rol or ("#FFFFFF" if nombre == "principal" else "texto2")))
+        b.setIcon(_ic(icono, rol or ("#FFFFFF" if nombre == "principal" else "acento_texto" if nombre == "secundario" else "texto2")))
     b.setCursor(Qt.PointingHandCursor)
     return b
 
@@ -232,6 +232,8 @@ class EditorClip(QDialog):
         pantalla = (parent.screen() if parent else QApplication.primaryScreen()).availableGeometry()
         self.resize(min(1360, pantalla.width() - 40), min(900, pantalla.height() - 60))
         raiz = QVBoxLayout(self)
+        raiz.setContentsMargins(14, 10, 14, 12)
+        raiz.setSpacing(8)
 
         # --- vista previa ---
         # Dos vistas: el reproductor y la imagen fija (mientras carga, o si el reproductor falla)
@@ -261,18 +263,20 @@ class EditorClip(QDialog):
 
         # --- herramientas (pestanas) ---
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet("QTabBar::tab { padding: 8px 9px; }")   # que quepan las 6
-        self.tabs.addTab(self._tab_subtitulos(), _ic("captions"), "Subtítulos")
-        self.tabs.addTab(self._con_barra(self._tab_estilo()), _ic("palette"), "Estilo")
-        self.tabs.addTab(self._con_barra(self._tab_camara()), _ic("camera"), "Cámara")
-        self.tabs.addTab(self._con_barra(self._tab_recorte()), _ic("scissors"), "Recorte")
-        self.tabs.addTab(self._con_barra(self._tab_musica()), _ic("musica"), "Música")
-        self.tabs.addTab(self._con_barra(self._tab_marca()), _ic("radio"), "Marca")
+        self.tabs.setStyleSheet("QTabBar::tab { padding: 6px 10px; }")   # que quepan las 6
+        self.tabs.tabBar().setDrawBase(False)
+        self.tabs.addTab(self._tab_subtitulos(), "Subtítulos")
+        self.tabs.addTab(self._con_barra(self._tab_estilo()), "Estilo")
+        self.tabs.addTab(self._con_barra(self._tab_camara()), "Cámara")
+        self.tabs.addTab(self._con_barra(self._tab_recorte()), "Recorte")
+        self.tabs.addTab(self._con_barra(self._tab_musica()), "Música")
+        self.tabs.addTab(self._con_barra(self._tab_marca()), "Marca")
         self.tabs.currentChanged.connect(self._cambio_tab)
         self.repro.rep.mediaStatusChanged.connect(self._elegir_vista)
 
         arriba = QSplitter(Qt.Horizontal)
         arriba.setChildrenCollapsible(False)
+        arriba.setHandleWidth(12)
         arriba.addWidget(self.tabs)
         arriba.addWidget(self.vistas)
         arriba.setStretchFactor(0, 1)
@@ -282,8 +286,17 @@ class EditorClip(QDialog):
         raiz.addLayout(self._barra_herramientas())
         raiz.addWidget(self.area)
 
-        fila = QHBoxLayout()
-        fila.addWidget(QLabel("Aplicar estilo, cámara y marca a:"))
+        cabeza = QHBoxLayout()
+        cabeza.setSpacing(8)
+        izq, der = QHBoxLayout(), QHBoxLayout()
+        b = _boton("Cancelar", None, "enlace")
+        b.clicked.connect(self.reject)
+        izq.addWidget(b)
+        izq.addStretch()
+        titulo = QLabel(f"Clip {indice + 1}")
+        titulo.setObjectName("seccion")
+        der.setSpacing(8)
+        der.addStretch()
         self.aplicar = QComboBox()
         clips = datos["clips"]
         otros = sum(1 for i, c in enumerate(clips) if c.get("marcado") and i != indice)
@@ -295,19 +308,21 @@ class EditorClip(QDialog):
             self.aplicar.setItemData(1, "Marca clips con el marcador de la lista para usar esta opción",
                                      Qt.ToolTipRole)
         self.aplicar.setCurrentIndex(1 if otros else 0)
-        self.aplicar.setToolTip("Subtítulos, recorte y música son siempre SOLO de este clip.\n"
-                                "Esto decide a qué clips se copian el estilo de letra, la cámara\n"
-                                "y la marca del canal.")
-        fila.addWidget(self.aplicar)
-        fila.addWidget(ayuda_ui.BotonAyuda("ed_aplicar"))
-        fila.addStretch()
-        b = QPushButton("Cancelar")
-        b.clicked.connect(self.reject)
-        fila.addWidget(b)
-        b = _boton("Guardar y renderizar", "save", "principal")
+        self.aplicar.setToolTip("A qué clips se copian el estilo de letra, la cámara y la marca.\n"
+                                "Los subtítulos, el recorte y la música son siempre solo de este.")
+        self.aplicar.setVisible(len(clips) > 1)
+        der.addWidget(self.aplicar)
+        b = ayuda_ui.BotonAyuda("ed_aplicar")
+        b.setVisible(len(clips) > 1)
+        der.addWidget(b)
+        b = _boton("Guardar", "check", "principal")
+        b.setToolTip("Guarda los cambios y vuelve a crear el clip")
         b.clicked.connect(self._guardar)
-        fila.addWidget(b)
-        raiz.addLayout(fila)
+        der.addWidget(b)
+        cabeza.addLayout(izq, 1)
+        cabeza.addWidget(titulo)
+        cabeza.addLayout(der, 1)
+        raiz.insertLayout(0, cabeza)
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)              # que Enter no guarde ni pulse botones por error
 
@@ -325,6 +340,7 @@ class EditorClip(QDialog):
         rep.ondas.connect(self._poner_ondas)
         rep.cuadros.connect(self._poner_cuadros)
         rep.vista.altura.connect(lambda a: self.altura.setValue(round(a * 100)))
+        rep.vista.marca_movida.connect(self._marca_arrastrada)
 
         # la vista previa se actualiza sola 0.5 s despues del ultimo cambio
         self._timer = QTimer(self, singleShot=True, interval=500)
@@ -352,6 +368,7 @@ class EditorClip(QDialog):
     def _con_barra(contenido):
         """Pestanas altas con barra de desplazamiento: la ventana cabe en pantallas chicas."""
         area = QScrollArea()
+        area.setObjectName("hoja_tab")
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -361,40 +378,55 @@ class EditorClip(QDialog):
 
     def _barra_herramientas(self):
         """Los botones entre el video y la linea de tiempo."""
-        fila = QHBoxLayout()
-        fila.setSpacing(6)
-
-        def nuevo(texto, icono, tip, fn, nombre=None):
-            b = _boton(texto, icono, nombre)
+        def nuevo(donde, texto, icono, tip, fn):
+            b = QToolButton()
+            b.setObjectName("herramienta")
+            b.setText(texto)
+            b.setIcon(_ic(icono))
+            b.setIconSize(QSize(18, 18))
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
             b.setFocusPolicy(Qt.NoFocus)
             b.clicked.connect(lambda *_: fn())
-            fila.addWidget(b)
+            donde.addWidget(b)
             return b
 
-        self.btn_deshacer = nuevo("", "rotate-ccw", "Deshacer (Ctrl+Z)\nSubtítulos y recorte",
-                                  self.deshacer)
-        self.btn_rehacer = nuevo("", "rotate-cw", "Rehacer (Ctrl+Y)", self.rehacer)
-        fila.addSpacing(10)
-        self.btn_play = nuevo("", "play", "Reproducir o pausar (Espacio)", self.repro.play_pausa,
-                              "principal")
-        fila.addSpacing(10)
-        nuevo("Texto", "plus", "Agrega un subtítulo donde está la línea roja (T)", self._nueva_fila)
-        nuevo("Dividir", "scissors", "Parte en dos el subtítulo donde está la línea roja (S)",
+        izq, der = QHBoxLayout(), QHBoxLayout()
+        for lado in (izq, der):
+            lado.setSpacing(1)
+        nuevo(izq, "Texto", "plus", "Agrega un subtítulo donde está la línea roja (T)",
+              self._nueva_fila)
+        nuevo(izq, "Dividir", "scissors", "Parte en dos el subtítulo donde está la línea roja (S)",
               self._dividir)
-        nuevo("Eliminar", "trash-2", "Borra el subtítulo seleccionado (Supr)", self._quitar_fila)
-        fila.addSpacing(10)
-        nuevo("Empezar aquí", "arrow-right", "El clip empieza en la línea roja",
+        nuevo(izq, "Eliminar", "trash-2", "Borra el subtítulo seleccionado (Supr)", self._quitar_fila)
+        izq.addSpacing(8)
+        nuevo(izq, "Inicio aquí", "arrow-right", "El clip empieza en la línea roja",
               lambda: self._recortar_aqui("inicio"))
-        nuevo("Terminar aquí", "arrow-left", "El clip termina en la línea roja",
+        nuevo(izq, "Final aquí", "arrow-left", "El clip termina en la línea roja",
               lambda: self._recortar_aqui("fin"))
-        fila.addStretch()
-        nuevo("", "minus", "Alejar (Ctrl + rueda del mouse)",
+        izq.addStretch()
+
+        self.btn_play = _boton("", "play", "redondo", "#FFFFFF")
+        self.btn_play.setToolTip("Reproducir o pausar (Espacio)")
+        self.btn_play.setFocusPolicy(Qt.NoFocus)
+        self.btn_play.clicked.connect(lambda *_: self.repro.play_pausa())
+
+        der.addStretch()
+        self.btn_deshacer = nuevo(der, "Deshacer", "rotate-ccw",
+                                  "Deshacer cambios de subtítulos y recorte (Ctrl+Z)", self.deshacer)
+        self.btn_rehacer = nuevo(der, "Rehacer", "rotate-cw", "Rehacer (Ctrl+Y)", self.rehacer)
+        der.addSpacing(8)
+        nuevo(der, "Alejar", "minus", "Alejar la línea de tiempo (Ctrl + rueda del mouse)",
               lambda: self.area.poner_zoom(self.linea.pps / 1.4))
-        nuevo("", "plus", "Acercar (Ctrl + rueda del mouse)",
+        nuevo(der, "Acercar", "plus", "Acercar la línea de tiempo (Ctrl + rueda del mouse)",
               lambda: self.area.poner_zoom(self.linea.pps * 1.4))
-        nuevo("Ver todo", None, "Ajusta la línea de tiempo para ver el clip completo",
+        nuevo(der, "Ver todo", "search", "Ajusta la línea de tiempo para ver el clip completo",
               self.area.encajar)
+        fila = QHBoxLayout()
+        fila.addLayout(izq, 1)
+        fila.addWidget(self.btn_play)
+        fila.addLayout(der, 1)
         return fila
 
     # -----------------------------------------------------------------------
@@ -408,11 +440,13 @@ class EditorClip(QDialog):
         self.tabla = QTableWidget(0, 3)
         self.tabla.setHorizontalHeaderLabels(["Inicio", "Fin", "Texto"])
         self.tabla.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.tabla.setColumnWidth(0, 80)
-        self.tabla.setColumnWidth(1, 80)
+        self.tabla.setColumnWidth(0, 58)
+        self.tabla.setColumnWidth(1, 58)
+        self.tabla.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tabla.verticalHeader().setVisible(False)
-        self.tabla.setAlternatingRowColors(True)
+        self.tabla.setShowGrid(False)
+        self.tabla.verticalHeader().setDefaultSectionSize(32)
         for s in self.clip.get("subtitulos", []):
             self._agregar_fila(s["i"], s["f"], s["t"])
         self._delegado = DelegadoSubtitulos(self.tabla)
@@ -425,7 +459,7 @@ class EditorClip(QDialog):
         v.addWidget(self.tabla, 1)
 
         fila = QHBoxLayout()
-        b = _boton("Escuchar frase", "headphones")
+        b = _boton("Escuchar", "headphones")
         b.setToolTip("Vuelve a reproducir la fila seleccionada (Ctrl+R)")
         b.clicked.connect(lambda: self._oir_fila())
         fila.addWidget(b)
@@ -435,7 +469,8 @@ class EditorClip(QDialog):
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, x=paso: self._mover_fila(x))
             fila.addWidget(b)
-        b = _boton("Unir con la siguiente", "merge")
+        b = _boton("Unir", "merge")
+        b.setToolTip("Junta esta frase con la siguiente")
         b.clicked.connect(self._unir_filas)
         fila.addWidget(b)
         fila.addStretch()
@@ -914,6 +949,7 @@ class EditorClip(QDialog):
             "mayusculas": self.mayus.isChecked(), "altura": self.altura.value() / 100,
             "palabras": self.palabras.value(), "censurar": self.censurar.isChecked(),
             "marca": self.marca_on.isChecked(), "marca_pos": self.marca_pos.currentData(),
+            "marca_x": self._marca_xy[0], "marca_y": self._marca_xy[1],
         }
 
     # -----------------------------------------------------------------------
@@ -1075,8 +1111,8 @@ class EditorClip(QDialog):
     def _tab_marca(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(self._intro("Tu canal arriba del clip, para que quien lo vea sepa dónde "
-                                "encontrarte en vivo. Es opcional.", "ed_marca"))
+        v.addWidget(self._intro("Tu canal en el clip, para que sepan dónde verte en vivo. "
+                                "Arrástrala en el video para ponerla donde quieras.", "ed_marca"))
         self.ajustes_marca = QSettings(motor.APP_AUTOR, motor.APP_NOMBRE)
         self.cfg_marca = MC.leer(self.ajustes_marca)
         self.marca_on = QCheckBox("Mostrar mi canal en el clip")
@@ -1099,6 +1135,8 @@ class EditorClip(QDialog):
         self.marca_pos = QComboBox()
         self.marca_pos.addItem("Arriba", "arriba")
         self.marca_pos.addItem("Entre la cámara y el juego", "medio")
+        self.marca_pos.addItem("Donde yo quiera (arrástrala)", "libre")
+        self._marca_xy = [float(self.estilo.get("marca_x", .5)), float(self.estilo.get("marca_y", .1))]
         self.marca_pos.setCurrentIndex(max(self.marca_pos.findData(self.estilo.get("marca_pos")), 0))
         form.addRow("Posición", self.marca_pos)
         self.marca_tam = QSlider(Qt.Horizontal, minimum=60, maximum=150,
@@ -1169,6 +1207,14 @@ class EditorClip(QDialog):
         MC.generar(self.cfg_marca)
         if hasattr(self, "_timer"):          # (al abrir el editor todavia no existe)
             self._timer.start()
+
+    def _marca_arrastrada(self, x, y):
+        """Moviste la marca con el mouse: la posicion pasa a ser la tuya."""
+        self._marca_xy = [round(x, 4), round(y, 4)]
+        libre = self.marca_pos.findData("libre")
+        if self.marca_pos.currentIndex() != libre:
+            self.marca_pos.setCurrentIndex(libre)
+        self.repro.refrescar(self.leer_estilo(), t=self.linea.t)
 
     def _marca_logo(self, quitar=False):
         if quitar:

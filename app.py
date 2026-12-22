@@ -10,6 +10,7 @@ hilo aparte. Si lo hiciera en el hilo principal, la ventana se congelaria
 
 import json
 import os
+import re
 import shutil
 import threading
 import subprocess
@@ -18,11 +19,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QKeySequence,
-                           QPainter, QPainterPath, QPen, QPixmap, QShortcut)
+                           QPainter, QPainterPath, QPixmap, QShortcut)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QtAudio
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate,
@@ -33,7 +34,7 @@ import ayuda
 import ayuda_ui
 import palabras_ui
 import publicar_ui
-from ayuda_ui import BotonAyuda, con_ayuda, descripcion, titulo_opcion
+from ayuda_ui import BotonAyuda
 import editor
 import gpu
 import motor
@@ -88,12 +89,12 @@ def repintar_iconos():
 
 
 def boton(texto="", icono=None, nombre=None, rol=None, tip=None) -> QPushButton:
-    b = QPushButton(texto)
+    b = QPushButton(f" {texto}" if texto and icono else texto)   # aire entre icono y texto
     if nombre:
         b.setObjectName(nombre)
     if icono:
         if rol is None:
-            rol = "#FFFFFF" if nombre == "principal" else "acento" if nombre == "secundario" else "texto2"
+            rol = "#FFFFFF" if nombre in ("principal", "enorme", "redondo") else "acento_texto" if nombre == "secundario" else "texto2"
         con_icono(b, icono, rol)
     if tip:
         b.setToolTip(tip)
@@ -195,7 +196,65 @@ def separador() -> QFrame:
 
 
 def subseccion(texto) -> QLabel:
-    return etiqueta(texto.upper(), "subseccion")
+    l = etiqueta(texto, "subseccion")
+    l.setContentsMargins(14, 0, 0, 0)
+    return l
+
+
+def fila_ajuste(titulo, control, clave=None, detalle=None) -> QWidget:
+    """Una fila de ajustes: nombre a la izquierda y su control a la derecha.
+    detalle = texto gris debajo del nombre (puede ser un QLabel que cambia solo)."""
+    w = QWidget()
+    w.setObjectName("fila_ajuste")
+    h = QHBoxLayout(w)
+    h.setContentsMargins(14, 8, 12, 8)
+    h.setSpacing(6)
+    col = QVBoxLayout()
+    col.setSpacing(1)
+    arriba = QHBoxLayout()
+    arriba.setSpacing(5)
+    arriba.addWidget(etiqueta(titulo))
+    if clave:
+        arriba.addWidget(BotonAyuda(clave))
+        control.setToolTip(control.toolTip() or ayuda.OPCIONES[clave]["corto"])
+    arriba.addStretch()
+    col.addLayout(arriba)
+    if detalle is not None:
+        d = detalle if isinstance(detalle, QLabel) else etiqueta(detalle, "muy_tenue")
+        d.setWordWrap(True)
+        col.addWidget(d)
+    h.addLayout(col, 1)
+    h.addSpacing(10)
+    h.addWidget(control, 0, Qt.AlignVCenter)
+    return w
+
+
+def grupo(*filas) -> QFrame:
+    """Tarjeta con filas separadas por una linea fina."""
+    g = QFrame()
+    g.setObjectName("grupo")
+    v = QVBoxLayout(g)
+    v.setContentsMargins(0, 3, 0, 3)
+    v.setSpacing(0)
+    for i, f in enumerate(filas):
+        if i:
+            raya = QWidget()
+            h = QHBoxLayout(raya)
+            h.setContentsMargins(14, 0, 0, 0)
+            h.addWidget(separador())
+            v.addWidget(raya)
+            f.raya = raya             # si la fila se esconde, su linea tambien
+        v.addWidget(f)
+    return g
+
+
+def nombre_proyecto(ruta: Path) -> str:
+    """'2026-12-21_2240 - Mi directo' -> 'Mi directo  ·  21 dic'"""
+    m = re.match(r"\d{4}-(\d\d)-(\d\d)_\d{4} - (.+)", ruta.name)
+    if not m:
+        return ruta.name
+    mes = "ene feb mar abr may jun jul ago sep oct nov dic".split()[(int(m.group(1)) - 1) % 12]
+    return f"{m.group(3)}  ·  {int(m.group(2))} {mes}"
 
 
 # ---------------------------------------------------------------------------
@@ -203,13 +262,13 @@ def subseccion(texto) -> QLabel:
 # ---------------------------------------------------------------------------
 class TarjetaClip(QStyledItemDelegate):
     """Tarjeta de cada clip. El marcador (arriba a la derecha) se puede tocar directo."""
-    ALTO = 112
+    ALTO = 88
     marcar = Signal(int)
 
     @staticmethod
     def zona_marca(rect) -> QRectF:
         r = rect.adjusted(4, 4, -4, -4)
-        return QRectF(r.right() - 38, r.y() + 6, 32, 32)
+        return QRectF(r.right() - 34, r.y() + 4, 32, 32)
 
     def editorEvent(self, ev, modelo, opcion, indice):
         if ev.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) \
@@ -231,14 +290,14 @@ class TarjetaClip(QStyledItemDelegate):
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
 
-        # fondo de la tarjeta
-        fondo = c["seleccion"] if seleccionado else c["elevado"] if encima else c["superficie2"]
-        p.setPen(QPen(QColor(c["acento"] if seleccionado else c["borde"]), 1.2))
-        p.setBrush(QColor(fondo))
-        p.drawRoundedRect(QRectF(r), 12, 12)
+        # fondo de la tarjeta (solo si esta elegida o el mouse encima: lista limpia)
+        if seleccionado or encima:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(c["seleccion"] if seleccionado else c["superficie2"]))
+            p.drawRoundedRect(QRectF(r), 11, 11)
 
         # miniatura vertical con esquinas redondeadas
-        mini = QRectF(r.x() + 8, r.y() + 8, 54, r.height() - 16)
+        mini = QRectF(r.x() + 7, r.y() + 6, 40, r.height() - 12)
         ruta = QPainterPath()
         ruta.addRoundedRect(mini, 8, 8)
         p.setClipPath(ruta)
@@ -251,44 +310,33 @@ class TarjetaClip(QStyledItemDelegate):
                          int(mini.y() - (esc.height() - mini.height()) / 2), esc)
         p.setClipping(False)
 
-        x = int(mini.right()) + 14
-        # titulo
+        x = int(mini.right()) + 12
         # el tema define la letra en PIXELES (13px), asi que aqui tambien usamos pixeles;
         # pointSizeF() devolveria -1 y la letra saldria diminuta
         f = QFont(opcion.font)
-        f.setPixelSize(15)
-        f.setWeight(QFont.DemiBold)
-        p.setFont(f)
-        p.setPen(QColor(c["texto"]))
-        p.drawText(x, r.y() + 30, d.get("titulo", ""))
 
-        # datos: reloj + inicio + duracion
-        f.setPixelSize(12)
-        f.setWeight(QFont.Normal)
-        p.setFont(f)
-        p.drawPixmap(x, r.y() + 42, pixmap_icono("clock", "tenue", 14))
-        p.setPen(QColor(c["texto2"]))
-        p.drawText(x + 20, r.y() + 54, d.get("sub", ""))
-
-        # puntaje en una "pastilla"
-        texto = f"{d.get('puntaje', 0):.0f}"
-        ancho = p.fontMetrics().horizontalAdvance(texto) + 34
-        pastilla = QRectF(x, r.y() + 66, ancho, 24)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(c["acento_suave"]))
-        p.drawRoundedRect(pastilla, 12, 12)
-        p.drawPixmap(int(pastilla.x() + 8), int(pastilla.y() + 5), pixmap_icono("star", "acento", 14))
-        p.setPen(QColor(c["acento"]))
-        f.setWeight(QFont.DemiBold)
-        p.setFont(f)
-        p.drawText(pastilla.adjusted(26, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, texto)
+        def linea(texto, y, tam, peso, color, ancho):
+            f.setPixelSize(tam)
+            f.setWeight(peso)
+            p.setFont(f)
+            p.setPen(QColor(c[color]))
+            p.drawText(x, r.y() + y, p.fontMetrics().elidedText(texto, Qt.ElideRight, int(ancho)))
+        ancho = r.right() - x - 10
+        linea(d.get("titulo", ""), 24, 14, QFont.DemiBold, "texto", ancho - 26)
+        linea(d.get("frase", ""), 43, 12, QFont.Normal, "texto2", ancho)
+        # duracion y puntaje, en una sola linea
+        linea(d.get("sub", ""), 63, 12, QFont.Normal, "tenue", ancho)
+        x += p.fontMetrics().horizontalAdvance(d.get("sub", "")) + 10
+        p.drawPixmap(x, r.y() + 52, pixmap_icono("star", "acento_texto", 13))
+        x += 17
+        linea(f"{d.get('puntaje', 0):.0f}", 63, 12, QFont.DemiBold, "acento_texto", 60)
 
         # marcador: lleno si es un clip "bueno"; contorno solo al pasar el mouse
         zona = self.zona_marca(opcion.rect)
         if d.get("marcado"):
-            p.drawPixmap(int(zona.x() + 6), int(zona.y() + 6), pixmap_icono("bookmark-lleno", "acento", 20))
+            p.drawPixmap(int(zona.x() + 6), int(zona.y() + 6), pixmap_icono("bookmark-lleno", "acento", 18))
         elif encima or seleccionado:
-            p.drawPixmap(int(zona.x() + 6), int(zona.y() + 6), pixmap_icono("bookmark", "tenue", 20))
+            p.drawPixmap(int(zona.x() + 6), int(zona.y() + 6), pixmap_icono("bookmark", "tenue", 18))
         p.restore()
 
 
@@ -405,8 +453,8 @@ class Ventana(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"{APP_NOMBRE} · by {APP_AUTOR}")
         self.setWindowIcon(QIcon(recurso("icono.png")))
-        self.resize(1360, 860)
-        self.setMinimumSize(1100, 700)
+        self.resize(1080, 740)
+        self.setMinimumSize(860, 600)
         self.ajustes = QSettings(APP_AUTOR, APP_NOMBRE)
         self.hilo = None
         self.trabajador = None
@@ -418,17 +466,23 @@ class Ventana(QMainWindow):
         raiz.setObjectName("raiz")
         self.setCentralWidget(raiz)
         v = QVBoxLayout(raiz)
-        v.setContentsMargins(18, 14, 18, 18)
-        v.setSpacing(14)
+        v.setContentsMargins(16, 12, 16, 14)
+        v.setSpacing(12)
         v.addLayout(self._encabezado())
 
-        div = QSplitter(Qt.Horizontal)
-        div.addWidget(self._panel_generar())
-        div.addWidget(self._panel_galeria())
-        div.addWidget(self._panel_reproductor())
-        div.setSizes([390, 400, 550])
-        div.setChildrenCollapsible(False)
-        v.addWidget(div, 1)
+        # Dos pantallas: primero creas, despues revisas. Una cosa a la vez.
+        self.pantallas = QStackedWidget()
+        self.pantallas.addWidget(self._pantalla_crear())
+        clips = QSplitter(Qt.Horizontal)
+        clips.addWidget(self._panel_galeria())
+        clips.addWidget(self._panel_reproductor())
+        clips.setSizes([330, 700])
+        clips.setHandleWidth(12)
+        clips.setStretchFactor(1, 1)
+        clips.setChildrenCollapsible(False)
+        self.pantallas.addWidget(clips)
+        v.addWidget(self.pantallas, 1)
+        v.addWidget(self._panel_progreso())     # visible en las dos pantallas mientras trabaja
 
         self._cargar_ajustes()
         self._refrescar_historial()
@@ -500,7 +554,7 @@ class Ventana(QMainWindow):
         caja.setText("<b>¿Quieres que te avise cuando tus clips estén listos?</b>")
         caja.setInformativeText("Así puedes hacer otras cosas mientras Clipeador trabaja. "
                                 "Te llegará un aviso de Windows al terminar.\n\n"
-                                "Puedes cambiarlo cuando quieras con la campana de arriba.")
+                                "Puedes cambiarlo cuando quieras en el menú ··· de arriba.")
         si = caja.addButton("Sí, avísame", QMessageBox.AcceptRole)
         caja.addButton("No, gracias", QMessageBox.RejectRole)
         caja.exec()
@@ -524,11 +578,8 @@ class Ventana(QMainWindow):
 
     def _icono_notif(self):
         activas = self._notif_activas()
-        self.btn_notif.setIcon(ic("bell" if activas else "bell-off", "texto2"))
-        self.btn_notif.setIconSize(QSize(18, 18))
-        self.btn_notif.setToolTip(
-            ("Notificaciones activadas" if activas else "Notificaciones desactivadas")
-            + "\nClic para " + ("desactivarlas" if activas else "activarlas"))
+        self.acc_notif.setIcon(ic("bell" if activas else "bell-off", "texto2", 16))
+        self.acc_notif.setText("Avisarme al terminar: " + ("sí" if activas else "no"))
 
     def _bienvenida(self):
         ayuda_ui.Bienvenida(self).exec()
@@ -551,6 +602,11 @@ class Ventana(QMainWindow):
         self.estado.setObjectName({"ok": "estado_ok", "error": "estado_error"}.get(tipo, "tenue"))
         self.estado.style().unpolish(self.estado)
         self.estado.style().polish(self.estado)
+        if hasattr(self, "progreso"):
+            self.progreso.show()
+            self.btn_detalles.setVisible(bool(self.registro.toPlainText()) or self.hilo is not None)
+            if not self.hilo:
+                self._ocultar_estado.start()    # un aviso suelto se quita solo
 
     # -----------------------------------------------------------------------
     # GPU NVIDIA
@@ -558,19 +614,16 @@ class Ventana(QMainWindow):
     def _revisar_gpu(self):
         self.info_gpu = gpu.info_gpu()
         if not self.info_gpu:
-            self.ico_gpu.poner("cpu", "tenue")
-            self.lbl_gpu.setText("CPU · no se detectó tarjeta NVIDIA")
+            self.lbl_gpu.setText("No se detectó una NVIDIA: se usa el procesador")
             return
         nombre = self.info_gpu["nombre"].replace("NVIDIA GeForce ", "")
         if gpu.instalada():
-            self.ico_gpu.poner("zap", "acento2")
-            self.lbl_gpu.setText(f"GPU lista · {nombre}")
+            self.lbl_gpu.setText(f"{nombre} · lista")
             self.lbl_gpu.setObjectName("acento")
             self.chk_gpu.show()
             self.btn_gpu.hide()
         else:
-            self.ico_gpu.poner("zap", "tenue")
-            self.lbl_gpu.setText(f"{nombre} detectada")
+            self.lbl_gpu.setText(f"{nombre} detectada: actívala para ir más rápido")
             self.btn_gpu.show()
         self.lbl_gpu.style().unpolish(self.lbl_gpu)
         self.lbl_gpu.style().polish(self.lbl_gpu)
@@ -642,10 +695,11 @@ class Ventana(QMainWindow):
         manual = self.actualizador._manual
         if not manual and self.ajustes.value("omitir_version") == info["version"]:
             return
-        self.btn_update.setText(f"Actualizar a v{info['version']}")
+        self.btn_update.setText(f" Actualizar a v{info['version']}")
         self.btn_update.setObjectName("secundario")
-        _ICONOS.append((self.btn_update, "circle-arrow-up", "acento", 18))
-        self.btn_update.setIcon(ic("circle-arrow-up", "acento"))
+        _ICONOS.append((self.btn_update, "circle-arrow-up", "acento_texto", 18))
+        self.btn_update.setIcon(ic("circle-arrow-up", "acento_texto"))
+        self.btn_update.show()
         self.btn_update.style().unpolish(self.btn_update)
         self.btn_update.style().polish(self.btn_update)
         self.notificar(f"Clipeador {info['version']} disponible", "Abre la app para actualizar.")
@@ -667,41 +721,38 @@ class Ventana(QMainWindow):
     # Encabezado
     # -----------------------------------------------------------------------
     def _encabezado(self):
-        h = QHBoxLayout()
-        h.setSpacing(12)
+        """Logo | [ Crear | Mis clips ] | menu. Todo lo demas vive dentro del menu."""
+        izq, der = QHBoxLayout(), QHBoxLayout()
+        izq.setSpacing(9)
         logo = QLabel()
         logo.setPixmap(QPixmap(recurso("logo_128.png")).scaled(
-            38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        h.addWidget(logo)
-        col = QVBoxLayout()
-        col.setSpacing(0)
-        col.addWidget(etiqueta(APP_NOMBRE, "titulo"))
-        fila = QHBoxLayout()
-        fila.setSpacing(8)
-        fila.addWidget(etiqueta(f"by {APP_AUTOR}", "marca"))
-        fila.addWidget(etiqueta(f"v{APP_VERSION}", "version"))
-        fila.addStretch()
-        col.addLayout(fila)
-        h.addLayout(col)
-        h.addStretch()
+            28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        izq.addWidget(logo)
+        izq.addWidget(etiqueta(APP_NOMBRE, "seccion"))
+        izq.addStretch()
 
-        self.btn_tema = boton("", nombre="plano", tip="Tema de la app")
-        menu = QMenu(self)
-        for modo, texto, icono_m in (("sistema", "Igual que Windows", "monitor"),
-                                      ("claro", "Claro", "sun"), ("oscuro", "Oscuro", "moon")):
-            accion = menu.addAction(texto)
-            accion.setData((modo, icono_m))
-            accion.triggered.connect(lambda _=False, m=modo: self._poner_tema(m))
-        self.menu_tema = menu
-        self.btn_tema.setMenu(menu)
-        self.btn_tema.setStyleSheet("QPushButton::menu-indicator { width: 0; }")
-        h.addWidget(self.btn_tema)
-        self._icono_tema()
+        marco = QFrame()
+        marco.setObjectName("segmentos")
+        s = QHBoxLayout(marco)
+        s.setContentsMargins(3, 3, 3, 3)
+        s.setSpacing(2)
+        self.segmentos = []
+        for i, texto in enumerate(("Crear", "Mis clips")):
+            b = boton(texto, nombre="segmento")
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=i: self._ir_a(k))
+            s.addWidget(b)
+            self.segmentos.append(b)
+        self.segmentos[0].setChecked(True)
 
-        self.btn_notif = boton("", nombre="plano")
-        self.btn_notif.clicked.connect(self._alternar_notificaciones)
-        h.addWidget(self.btn_notif)
-        self.btn_ayuda = boton("Ayuda", "book-open", "plano")
+        der.setSpacing(6)
+        der.addStretch()
+        self.btn_update = boton("Actualizar", nombre="secundario")   # aparece solo si hay version nueva
+        self.btn_update.clicked.connect(lambda: self.actualizador.buscar(manual=True))
+        self.btn_update.hide()
+        der.addWidget(self.btn_update)
+        self.btn_ayuda = boton("", "circle-help", "plano", tip="Ayuda")
         menu = QMenu(self)
         menu.addAction(ic("sparkles", "texto2", 16), "Primeros pasos", self._bienvenida)
         menu.addAction(ic("book-open", "texto2", 16), "Guía completa", lambda: self._guia(0))
@@ -709,15 +760,41 @@ class Ventana(QMainWindow):
         for i, (icono_g, titulo_g, _) in enumerate(ayuda.GUIA[1:], 1):
             menu.addAction(ic(icono_g, "texto2", 16), titulo_g, lambda _=False, k=i: self._guia(k))
         self.btn_ayuda.setMenu(menu)
-        self.btn_ayuda.setStyleSheet("QPushButton::menu-indicator { width: 0; }")
-        h.addWidget(self.btn_ayuda)
-        self.btn_update = boton("Buscar actualizaciones", "refresh-cw", "plano")
-        self.btn_update.clicked.connect(lambda: self.actualizador.buscar(manual=True))
-        h.addWidget(self.btn_update)
-        b = boton("Carpeta de clips", "folder-open")
-        b.clicked.connect(lambda: abrir_en_explorador(self._carpeta_salida()))
-        h.addWidget(b)
+        der.addWidget(self.btn_ayuda)
+
+        self.btn_menu = boton("", "ellipsis", "plano", tip="Más opciones")
+        menu = QMenu(self)
+        self.menu_tema = menu.addMenu("Apariencia")
+        for modo, texto, icono_m in (("sistema", "Igual que Windows", "monitor"),
+                                      ("claro", "Claro", "sun"), ("oscuro", "Oscuro", "moon")):
+            accion = self.menu_tema.addAction(texto)
+            accion.setData((modo, icono_m))
+            accion.triggered.connect(lambda _=False, m=modo: self._poner_tema(m))
+        self.acc_notif = menu.addAction("Avisarme al terminar", self._alternar_notificaciones)
+        menu.addSeparator()
+        menu.addAction(ic("folder-open", "texto2", 16), "Abrir carpeta de clips",
+                       lambda: abrir_en_explorador(self._carpeta_salida()))
+        menu.addAction(ic("refresh-cw", "texto2", 16), "Buscar actualizaciones",
+                       lambda: self.actualizador.buscar(manual=True))
+        menu.addSeparator()
+        menu.addAction(f"{APP_NOMBRE} {APP_VERSION} · by {APP_AUTOR}").setEnabled(False)
+        self.btn_menu.setMenu(menu)
+        der.addWidget(self.btn_menu)
+        self._icono_tema()
+
+        h = QHBoxLayout()
+        h.addLayout(izq, 1)
+        h.addWidget(marco)
+        h.addLayout(der, 1)
         return h
+
+    def _ir_a(self, pantalla: int):
+        """0 = Crear, 1 = Mis clips"""
+        for i, b in enumerate(self.segmentos):
+            b.setChecked(i == pantalla)
+        self.pantallas.setCurrentIndex(pantalla)
+        if pantalla == 0:
+            self.player.pause()
 
     def _poner_tema(self, modo):
         self.ajustes.setValue("tema", modo)
@@ -728,278 +805,286 @@ class Ventana(QMainWindow):
         if not TEMA:
             return
         nombre = {"sistema": "monitor", "claro": "sun", "oscuro": "moon"}[TEMA.modo]
-        self.btn_tema.setIcon(ic(nombre, "texto2"))
-        self.btn_tema.setIconSize(QSize(18, 18))
+        self.menu_tema.setIcon(ic(nombre, "texto2", 16))
         for a in self.menu_tema.actions():
             modo, icono_m = a.data()
-            a.setIcon(ic(icono_m, "acento" if modo == TEMA.modo else "texto2", 16))
+            a.setIcon(ic(icono_m, "acento_texto" if modo == TEMA.modo else "texto2", 16))
 
     # -----------------------------------------------------------------------
-    # Columna 1: nuevo proyecto
+    # Pantalla 1: crear
     # -----------------------------------------------------------------------
-    def _panel_generar(self):
-        p = panel()
-        exterior = QVBoxLayout(p)
-        exterior.setContentsMargins(0, 0, 0, 0)
+    def _pantalla_crear(self):
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # OJO: siempre con selector (#nombre). Un "background: transparent" sin selector
         # se hereda a TODOS los hijos y borra el fondo de botones y campos.
-        area.setObjectName("area_generar")
-        area.setStyleSheet("#area_generar { background: transparent; }")
-        area.viewport().setAutoFillBackground(False)
-        contenido = QWidget()
-        contenido.setObjectName("contenido_generar")
-        contenido.setStyleSheet("#contenido_generar { background: transparent; }")
-        area.setWidget(contenido)
-        exterior.addWidget(area, 1)
+        area.setObjectName("area_crear")
+        area.viewport().setObjectName("vista_crear")
+        area.setStyleSheet("#area_crear, #vista_crear, #hoja_crear, #columna_crear "
+                           "{ background: transparent; }")
+        hoja = QWidget()
+        hoja.setObjectName("hoja_crear")
+        area.setWidget(hoja)
+        centro = QHBoxLayout(hoja)
+        centro.setContentsMargins(0, 0, 0, 0)
+        columna = QWidget()
+        columna.setObjectName("columna_crear")
+        columna.setMaximumWidth(540)
+        centro.addStretch(1)
+        centro.addWidget(columna, 100)
+        centro.addStretch(1)
+        v = QVBoxLayout(columna)
+        v.setContentsMargins(4, 14, 4, 14)
+        v.setSpacing(9)
 
-        # pie fijo: el boton principal y el progreso SIEMPRE visibles (no se van con el scroll)
-        pie = QWidget()
-        pie.setObjectName("pie_generar")
-        pie.setStyleSheet("#pie_generar { background: transparent; }")
-        pv = QVBoxLayout(pie)
-        pv.setContentsMargins(18, 4, 18, 18)
-        pv.setSpacing(8)
-        exterior.addWidget(pie)
-
-        v = QVBoxLayout(contenido)
-        v.setContentsMargins(18, 18, 18, 18)
-        v.setSpacing(10)
-        v.addWidget(titulo_opcion("Nuevo proyecto", "entrada", "seccion"))
-        d = etiqueta("Pega el link de tu directo (YouTube, Twitch, Kick) o abre tu grabación de OBS.",
-                     "tenue")
-        d.setWordWrap(True)
-        v.addWidget(d)
-
+        v.addWidget(etiqueta("Crea tus clips", "grande"), 0, Qt.AlignHCenter)
+        d = etiqueta("Pega el link de tu directo de YouTube, Twitch o Kick.", "tenue")
+        v.addWidget(d, 0, Qt.AlignHCenter)
+        v.addSpacing(6)
         self.entrada = QLineEdit()
-        self.entrada.setPlaceholderText("https://...   o   C:\\Videos\\directo.mp4")
+        self.entrada.setObjectName("entrada")
+        self.entrada.setPlaceholderText("Pega el link aquí")
+        self.entrada.setClearButtonEnabled(True)
         self._accion_link = self.entrada.addAction(ic("link", "tenue", 16), QLineEdit.LeadingPosition)
         _ICONOS.append((self._accion_link, "link", "tenue", 16))
         self.entrada.returnPressed.connect(self.generar)
         v.addWidget(self.entrada)
-        b = boton("Abrir archivo de video", "folder-open")
+        b = boton("o abre un video de tu PC", "folder-open", "enlace", rol="acento_texto")
         b.clicked.connect(self._elegir_archivo)
-        v.addWidget(b)
+        v.addWidget(b, 0, Qt.AlignHCenter)
+        v.addSpacing(2)
 
-        # --- clips ---
-        v.addSpacing(6)
-        v.addWidget(subseccion("Clips"))
-        g = QGridLayout()
-        g.setHorizontalSpacing(10)
-        g.setVerticalSpacing(8)
+        # --- lo basico: lo que todos entienden ---
         self.n_clips = QSpinBox(minimum=1, maximum=30, value=5)
-        self.duracion = QSpinBox(minimum=10, maximum=180, value=45, suffix=" s")
-        g.addWidget(titulo_opcion("Cantidad", "cantidad"), 0, 0)
-        g.addWidget(titulo_opcion("Duración", "duracion"), 0, 1)
-        g.addWidget(self.n_clips, 1, 0)
-        g.addWidget(self.duracion, 1, 1)
+        self.n_clips.setFixedWidth(118)
+        self.duracion = QSpinBox(minimum=10, maximum=180, value=45, singleStep=5, suffix=" s")
+        self.duracion.setFixedWidth(118)
         self.formato = QComboBox()
-        for clave, texto in render.FORMATOS.items():
+        for clave, texto in (("camara", "Cámara y juego"), ("completo", "Solo juego"),
+                             ("horizontal", "Horizontal")):
             self.formato.addItem(texto, clave)
-        self.formato.setToolTip("Cámara arriba: busca tu webcam y la pone arriba del juego.\n"
-                                "Si no la encuentra, usa el juego completo.")
-        self.formato.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.formato.setMinimumContentsLength(12)
-        g.addWidget(titulo_opcion("Formato", "formato"), 2, 0, 1, 2)
-        g.addWidget(self.formato, 3, 0, 1, 2)
-        v.addLayout(g)
-        self.desc_formato = descripcion()
-        v.addWidget(self.desc_formato)
+        self.formato.setFixedWidth(160)
+        self.desc_formato = etiqueta("", "muy_tenue")
         self.formato.currentIndexChanged.connect(lambda *_: self.desc_formato.setText(
             ayuda.FORMATOS.get(self.formato.currentData(), "")))
-        self.subtitulos = QCheckBox("Subtítulos automáticos")
-        v.addWidget(con_ayuda(self.subtitulos, "subtitulos"))
-
-        # --- IA ---
-        v.addSpacing(6)
-        v.addWidget(subseccion("Inteligencia artificial"))
-        g = QGridLayout()
-        g.setHorizontalSpacing(10)
-        g.setVerticalSpacing(8)
-        self.modelo = QComboBox()
-        self.modelo.addItems(MODELOS_WHISPER)
-        self.modelo.setToolTip("tiny/base: rápido, menos preciso\n"
-                               "small: equilibrado (recomendado sin GPU)\n"
-                               "large-v3-turbo: el mejor con GPU NVIDIA\n"
-                               "large-v3: el más preciso, el más lento")
-        self.idioma = QComboBox()
-        self.idioma.addItems(["es", "en", "pt"])
-        g.addWidget(titulo_opcion("Modelo", "modelo"), 0, 0)
-        g.addWidget(titulo_opcion("Idioma", "idioma"), 0, 1)
-        g.addWidget(self.modelo, 1, 0)
-        g.addWidget(self.idioma, 1, 1)
-        g.setColumnStretch(0, 2)
-        g.setColumnStretch(1, 1)
-        v.addLayout(g)
-        self.desc_modelo = descripcion()
-        v.addWidget(self.desc_modelo)
-        self.modelo.currentTextChanged.connect(
-            lambda m: self.desc_modelo.setText(ayuda.MODELOS.get(m, "")))
-
-        chip = QFrame()
-        chip.setObjectName("chip")
-        fila = QHBoxLayout(chip)
-        fila.setContentsMargins(10, 8, 8, 8)
-        fila.setSpacing(8)
-        self.ico_gpu = IconoLabel("cpu", "tenue", 16)
-        fila.addWidget(self.ico_gpu)
-        self.lbl_gpu = etiqueta("Revisando tarjeta de video...", "tenue")
-        self.lbl_gpu.setWordWrap(True)
-        fila.addWidget(self.lbl_gpu, 1)
-        self.chk_gpu = QCheckBox("Usar")
-        self.chk_gpu.setChecked(True)
-        self.chk_gpu.hide()
-        fila.addWidget(self.chk_gpu)
-        self.btn_gpu = boton("Activar GPU", "zap", "secundario",
-                             tip="Descarga las librerías oficiales de NVIDIA (cuBLAS y cuDNN)\n"
-                                 "para que Whisper use tu tarjeta. Solo se hace una vez.")
-        self.btn_gpu.clicked.connect(self._activar_gpu)
-        self.btn_gpu.hide()
-        fila.addWidget(self.btn_gpu)
-        fila.addWidget(BotonAyuda("gpu"))
-        v.addWidget(chip)
-
-        # --- palabras clave propias ---
-        fila = QHBoxLayout()
-        self.btn_palabras = boton("Palabras clave", "hash", tip=ayuda.OPCIONES["palabras_clave"]["corto"])
-        self.btn_palabras.clicked.connect(self._palabras)
-        fila.addWidget(self.btn_palabras, 1)
-        fila.addWidget(BotonAyuda("palabras_clave"))
-        v.addLayout(fila)
-        self._texto_palabras()
-
-        # --- segunda pasada para los subtitulos ---
-        self.subs_precisos = QCheckBox("Subtítulos precisos")
-        self.subs_precisos.setToolTip(ayuda.OPCIONES["subs_precisos"]["corto"])
-        v.addWidget(con_ayuda(self.subs_precisos, "subs_precisos"))
-
-        # --- filtros ---
-        v.addSpacing(6)
-        v.addWidget(subseccion("Qué ignorar"))
-        self.filtrar = QCheckBox("Audio del juego y ruido")
-        self.filtrar.setToolTip("Descarta frases que Whisper no está seguro de que dijiste tú:\n"
-                                "música, efectos, voces del juego, alucinaciones.")
-        v.addWidget(con_ayuda(self.filtrar, "filtrar"))
-        self.musica = QCheckBox("Música (intros, canciones)")
-        self.musica.setToolTip("Detecta los tramos donde suena una canción y no hace clips ahí.")
-        v.addWidget(con_ayuda(self.musica, "musica"))
-        g = QGridLayout()
-        g.setHorizontalSpacing(10)
-        g.setVerticalSpacing(8)
-        self.saltar_inicio = QSpinBox(minimum=0, maximum=120, suffix=" min")
-        self.saltar_inicio.setToolTip("Ignora el inicio del directo (pantalla de 'empezamos pronto').")
-        self.saltar_final = QSpinBox(minimum=0, maximum=120, suffix=" min")
-        self.saltar_final.setToolTip("Ignora el final del directo (despedida, canción de salida).")
-        g.addWidget(titulo_opcion("Primeros minutos", "saltar"), 0, 0)
-        g.addWidget(etiqueta("Últimos minutos", "muy_tenue"), 0, 1)
-        g.addWidget(self.saltar_inicio, 1, 0)
-        g.addWidget(self.saltar_final, 1, 1)
-        v.addLayout(g)
-
-        self.lbl_pista = titulo_opcion("Pista de tu voz", "pista")
+        self.subtitulos = QCheckBox()
+        self.subtitulos.setAccessibleName("Subtítulos automáticos")
         self.pista = QComboBox()
-        self.pista.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.pista.setFixedWidth(160)
         self.pista.setToolTip("Si grabaste con OBS usando pistas separadas, elige la pista donde\n"
                               "SOLO está tu micrófono. El clip final usa la pista 1 (mezcla completa).")
-        v.addWidget(self.lbl_pista)
-        v.addWidget(self.pista)
+        # solo aparece si el archivo tiene varias pistas de audio
+        self.lbl_pista = fila_ajuste("Pista de tu voz", self.pista, "pista",
+                                     "La que tiene solo tu micrófono")
+        v.addWidget(grupo(
+            fila_ajuste("Cuántos clips", self.n_clips),
+            fila_ajuste("Duración de cada uno", self.duracion, None, "Entre 20 y 35 s suele funcionar mejor"),
+            fila_ajuste("Formato", self.formato, None, self.desc_formato),
+            fila_ajuste("Subtítulos automáticos", self.subtitulos),
+            self.lbl_pista))
         self.lbl_pista.hide()
+        self.lbl_pista.raya.hide()
         self.pista.hide()
         self._timer_pistas = QTimer(self, singleShot=True, interval=400)
         self._timer_pistas.timeout.connect(self._revisar_pistas)
         self.entrada.textChanged.connect(lambda *_: self._timer_pistas.start())
 
-        # --- salida ---
-        v.addSpacing(6)
-        v.addWidget(separador())
-        fila = QHBoxLayout()
-        fila.setSpacing(8)
-        fila.addWidget(IconoLabel("folder", "tenue", 16))
-        self.lbl_salida = etiqueta("", "muy_tenue")
-        self.lbl_salida.setWordWrap(True)
-        fila.addWidget(self.lbl_salida, 1)
-        b = boton("Cambiar", nombre="plano")
-        b.clicked.connect(self._elegir_salida)
-        fila.addWidget(b)
-        fila.addWidget(BotonAyuda("salida"))
-        v.addLayout(fila)
-
-        v.addStretch()
-
-        pv.addWidget(separador())
-        self.btn_generar = boton("Generar clips", "sparkles", "principal")
+        self.btn_generar = boton("Crear clips", "sparkles", "enorme")
         self.btn_generar.clicked.connect(self.generar)
-        pv.addWidget(self.btn_generar)
-        self.btn_cancelar = boton("Cancelar", "x", "peligro")
-        self.btn_cancelar.clicked.connect(self.cancelar)
-        self.btn_cancelar.hide()
-        pv.addWidget(self.btn_cancelar)
+        v.addSpacing(3)
+        v.addWidget(self.btn_generar)
+
+        # --- lo demas, escondido hasta que lo busques ---
+        self.btn_avanzado = boton("Más opciones", "chevron-right", "enlace", rol="acento_texto")
+        self.btn_avanzado.clicked.connect(lambda: self._mostrar_avanzado(self.avanzado.isHidden()))
+        v.addWidget(self.btn_avanzado, 0, Qt.AlignHCenter)
+        self.avanzado = self._opciones_avanzadas()
+        self.avanzado.hide()
+        v.addWidget(self.avanzado)
+        v.addStretch()
+        self.area_crear = area
+        return area
+
+    def _mostrar_avanzado(self, si: bool):
+        self.avanzado.setVisible(si)
+        self.btn_avanzado.setText(" Menos opciones" if si else " Más opciones")
+        con_icono(self.btn_avanzado, "chevron-down" if si else "chevron-right", "acento_texto")
+        if si:                          # llevar la vista a lo que se acaba de abrir
+            QTimer.singleShot(30, lambda: self.area_crear.ensureWidgetVisible(self.avanzado, 0, 0))
+
+    def _opciones_avanzadas(self):
+        w = QWidget()
+        w.setObjectName("avanzado")
+        w.setStyleSheet("#avanzado { background: transparent; }")
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(7)
+
+        # --- IA ---
+        self.modelo = QComboBox()
+        self.modelo.addItems(MODELOS_WHISPER)
+        self.modelo.setFixedWidth(160)
+        self.desc_modelo = etiqueta("", "muy_tenue")
+        self.modelo.currentTextChanged.connect(
+            lambda m: self.desc_modelo.setText(ayuda.MODELOS.get(m, "")))
+        self.idioma = QComboBox()
+        for codigo, nombre in (("es", "Español"), ("en", "Inglés"), ("pt", "Portugués")):
+            self.idioma.addItem(nombre, codigo)
+        self.idioma.setFixedWidth(160)
+        self.subs_precisos = QCheckBox()
+        self.subs_precisos.setAccessibleName("Subtítulos precisos")
+        self.btn_palabras = boton("Elegir")
+        self.btn_palabras.clicked.connect(self._palabras)
+
+        gpu_w = QWidget()
+        fila = QHBoxLayout(gpu_w)
+        fila.setContentsMargins(0, 0, 0, 0)
+        self.chk_gpu = QCheckBox()
+        self.chk_gpu.setAccessibleName("Usar la tarjeta de video")
+        self.chk_gpu.setChecked(True)
+        self.chk_gpu.hide()
+        fila.addWidget(self.chk_gpu)
+        self.btn_gpu = boton("Activar", "zap", "secundario",
+                             tip="Descarga las librerías oficiales de NVIDIA (cuBLAS y cuDNN)\n"
+                                 "para que Whisper use tu tarjeta. Solo se hace una vez.")
+        self.btn_gpu.clicked.connect(self._activar_gpu)
+        self.btn_gpu.hide()
+        fila.addWidget(self.btn_gpu)
+        self.lbl_gpu = etiqueta("Revisando tarjeta de video...", "muy_tenue")
+        v.addWidget(subseccion("Inteligencia artificial"))
+        v.addWidget(grupo(
+            fila_ajuste("Modelo", self.modelo, "modelo", self.desc_modelo),
+            fila_ajuste("Idioma", self.idioma, "idioma"),
+            fila_ajuste("Usar tarjeta de video", gpu_w, "gpu", self.lbl_gpu),
+            fila_ajuste("Subtítulos precisos", self.subs_precisos, "subs_precisos",
+                        "Vuelve a escuchar cada clip con un modelo mejor"),
+            fila_ajuste("Palabras clave", self.btn_palabras, "palabras_clave",
+                        "Lo que dices cuando pasa algo bueno")))
+        self._texto_palabras()
+
+        # --- filtros ---
+        self.filtrar = QCheckBox()
+        self.filtrar.setAccessibleName("Ignorar audio del juego y ruido")
+        self.musica = QCheckBox()
+        self.musica.setAccessibleName("Ignorar música")
+        self.saltar_inicio = QSpinBox(minimum=0, maximum=120, suffix=" min")
+        self.saltar_final = QSpinBox(minimum=0, maximum=120, suffix=" min")
+        for s in (self.saltar_inicio, self.saltar_final):
+            s.setFixedWidth(118)
+        v.addSpacing(5)
+        v.addWidget(subseccion("Qué ignorar"))
+        v.addWidget(grupo(
+            fila_ajuste("Audio del juego y ruido", self.filtrar, "filtrar"),
+            fila_ajuste("Música", self.musica, "musica"),
+            fila_ajuste("Primeros minutos", self.saltar_inicio, "saltar"),
+            fila_ajuste("Últimos minutos", self.saltar_final)))
+
+        # --- salida ---
+        self.lbl_salida = etiqueta("", "muy_tenue")
+        b = boton("Cambiar")
+        b.clicked.connect(self._elegir_salida)
+        v.addSpacing(5)
+        v.addWidget(subseccion("Dónde se guardan"))
+        v.addWidget(grupo(fila_ajuste("Carpeta de clips", b, "salida", self.lbl_salida)))
+        return w
+
+    def _panel_progreso(self):
+        """Barra de abajo: solo aparece mientras trabaja o cuando hay algo que decirte."""
+        self.progreso = panel()
+        v = QVBoxLayout(self.progreso)
+        v.setContentsMargins(14, 10, 10, 10)
+        v.setSpacing(8)
         self.pasos = ayuda_ui.IndicadorPasos()
         self.pasos.hide()
-        pv.addWidget(self.pasos)
+        v.addWidget(self.pasos)
         self.barra = QProgressBar()
         self.barra.setRange(0, 1000)
         self.barra.setTextVisible(False)
-        pv.addWidget(self.barra)
-        self.estado = etiqueta("Listo para trabajar.", "tenue")
+        self.barra.hide()
+        v.addWidget(self.barra)
+        fila = QHBoxLayout()
+        fila.setSpacing(8)
+        self.estado = etiqueta("", "tenue")
         self.estado.setWordWrap(True)
-        pv.addWidget(self.estado)
+        fila.addWidget(self.estado, 1)
+        self.btn_detalles = boton("Detalles", nombre="plano", tip="Ver cada paso del proceso")
+        self.btn_detalles.setCheckable(True)
+        self.btn_detalles.toggled.connect(lambda si: self.registro.setVisible(si))
+        self.btn_detalles.hide()
+        fila.addWidget(self.btn_detalles)
+        self.btn_cancelar = boton("Cancelar", nombre="peligro")
+        self.btn_cancelar.clicked.connect(self.cancelar)
+        self.btn_cancelar.hide()
+        fila.addWidget(self.btn_cancelar)
+        v.addLayout(fila)
         self.registro = QPlainTextEdit(readOnly=True)
         self.registro.setObjectName("registro")
         self.registro.setMaximumBlockCount(500)
-        self.registro.setFixedHeight(96)
-        self.registro.setPlaceholderText("Aquí verás cada paso del proceso.")
-        pv.addWidget(self.registro)
-        return p
+        self.registro.setFixedHeight(110)
+        self.registro.hide()
+        v.addWidget(self.registro)
+        self.progreso.hide()
+        self._ocultar_estado = QTimer(self, singleShot=True, interval=7000)
+        QTimer.singleShot(0, self.entrada.setFocus)
+        self._ocultar_estado.timeout.connect(
+            lambda: self.hilo is None and not self.btn_detalles.isChecked() and self.progreso.hide())
+        return self.progreso
 
     # -----------------------------------------------------------------------
-    # Columna 2: galeria
+    # Pantalla 2: mis clips (lista)
     # -----------------------------------------------------------------------
     def _panel_galeria(self):
         p = panel()
+        p.setMinimumWidth(270)
         v = QVBoxLayout(p)
-        v.setContentsMargins(18, 18, 18, 18)
-        v.setSpacing(10)
-        v.addWidget(titulo_opcion("Mis clips", "puntaje", "seccion"))
+        v.setContentsMargins(10, 10, 10, 10)
+        v.setSpacing(6)
         fila = QHBoxLayout()
+        fila.setSpacing(6)
         self.historial = QComboBox()
+        self.historial.setToolTip("Tus directos ya procesados")
         self.historial.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.historial.setMinimumContentsLength(10)
         self.historial.currentIndexChanged.connect(self._cambiar_proyecto)
         fila.addWidget(self.historial, 1)
-        b = boton("", "refresh-cw", "icono", tip="Recargar")
-        b.clicked.connect(self._refrescar_historial)
+        b = boton("", "ellipsis", "icono", tip="Opciones de este directo")
+        menu = QMenu(self)
+        self.btn_otra_vez = menu.addAction(ic("shuffle", "texto2", 16), "Cambiar por otros clips...",
+                                           lambda: self._generar_mas(reemplazar=True))
+        menu.addAction(ic("download", "texto2", 16), "Exportar todos...", self._exportar_todos)
+        menu.addAction(ic("folder-open", "texto2", 16), "Abrir carpeta",
+                       lambda: self.proyecto_actual and abrir_en_explorador(self.proyecto_actual))
+        menu.addAction(ic("refresh-cw", "texto2", 16), "Recargar", lambda: self._refrescar_historial())
+        menu.addSeparator()
+        menu.addAction(ic("trash-2", "peligro", 16), "Eliminar este directo...", self._eliminar_proyecto)
+        b.setMenu(menu)
         fila.addWidget(b)
         v.addLayout(fila)
         self.lbl_proyecto = etiqueta("", "muy_tenue")
-        self.lbl_proyecto.setWordWrap(True)
+        self.lbl_proyecto.setContentsMargins(6, 0, 0, 0)
         v.addWidget(self.lbl_proyecto)
 
         self.pila_galeria = QStackedWidget()
         vacio = QWidget()
         vv = QVBoxLayout(vacio)
         vv.addStretch()
-        ico = IconoLabel("film", "tenue", 44)
-        vv.addWidget(ico, 0, Qt.AlignHCenter)
+        vv.addWidget(IconoLabel("film", "tenue", 40), 0, Qt.AlignHCenter)
         t = etiqueta("Aún no tienes clips", "seccion")
+        vv.addWidget(t, 0, Qt.AlignHCenter)
+        t = etiqueta("Pega el link de un directo\ny aquí aparecerán.", "tenue")
         t.setAlignment(Qt.AlignCenter)
         vv.addWidget(t)
-        t = etiqueta("1. Pega el link de tu directo a la izquierda.<br>"
-                     "2. Presiona <b>Generar clips</b>.<br>"
-                     "3. Aquí aparecerán tus clips para revisarlos.", "tenue")
-        t.setAlignment(Qt.AlignCenter)
-        vv.addWidget(t)
-        b = boton("Ver la guía rápida", "book-open", "secundario")
-        b.clicked.connect(self._bienvenida)
+        b = boton("Crear mis primeros clips", "sparkles", "principal")
+        b.clicked.connect(lambda: (self._ir_a(0), self.entrada.setFocus()))
         vv.addSpacing(6)
         vv.addWidget(b, 0, Qt.AlignHCenter)
         vv.addStretch()
         self.pila_galeria.addWidget(vacio)
 
         self.lista = QListWidget()
+        self.lista.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.tarjeta = TarjetaClip(self.lista)
         self.tarjeta.marcar.connect(self._alternar_marca)
         self.lista.setItemDelegate(self.tarjeta)
@@ -1011,47 +1096,55 @@ class Ventana(QMainWindow):
         self.pila_galeria.addWidget(self.lista)
         v.addWidget(self.pila_galeria, 1)
 
-        fila = QHBoxLayout()
-        fila.setSpacing(8)
-        self.btn_mas = boton("Generar más", "list-plus", "secundario",
-                             tip="Agrega clips nuevos sin repetir momentos")
+        self.btn_mas = boton("Sacar más clips", "plus", "secundario",
+                             tip="Agrega clips nuevos de este directo, sin repetir momentos")
         self.btn_mas.clicked.connect(lambda: self._generar_mas(reemplazar=False))
-        fila.addWidget(self.btn_mas, 1)
-        self.btn_otra_vez = boton("Volver a generar", "shuffle",
-                                  tip="Borra estos clips y saca otros distintos")
-        self.btn_otra_vez.clicked.connect(lambda: self._generar_mas(reemplazar=True))
-        fila.addWidget(self.btn_otra_vez, 1)
-        fila.addWidget(BotonAyuda("generar_mas"))
-        v.addLayout(fila)
-
-        fila = QHBoxLayout()
-        b = boton("Abrir carpeta", "folder-open")
-        b.clicked.connect(lambda: self.proyecto_actual and abrir_en_explorador(self.proyecto_actual))
-        fila.addWidget(b)
-        b = boton("Exportar", "download", tip="Copiar los clips a otra carpeta")
-        b.clicked.connect(self._exportar_todos)
-        fila.addWidget(b)
-        b = boton("", "trash-2", "peligro", tip="Eliminar proyecto completo")
-        b.clicked.connect(self._eliminar_proyecto)
-        fila.addWidget(b)
-        v.addLayout(fila)
+        v.addWidget(self.btn_mas)
         return p
 
     # -----------------------------------------------------------------------
+    # Pantalla 2: reproductor
     # Columna 3: reproductor
     # -----------------------------------------------------------------------
     def _panel_reproductor(self):
         p = panel()
         v = QVBoxLayout(p)
-        v.setContentsMargins(18, 18, 18, 18)
-        v.setSpacing(10)
+        v.setContentsMargins(14, 10, 14, 12)
+        v.setSpacing(8)
         fila = QHBoxLayout()
+        fila.setSpacing(6)
+        col = QVBoxLayout()
+        col.setSpacing(0)
         self.lbl_clip = etiqueta("Selecciona un clip", "seccion")
-        fila.addWidget(self.lbl_clip, 1)
+        col.addWidget(self.lbl_clip)
         self.detalle = etiqueta("", "muy_tenue")
-        self.detalle.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.detalle.setMinimumWidth(150)
-        fila.addWidget(self.detalle)
+        col.addWidget(self.detalle)
+        fila.addLayout(col, 1)
+        self.btn_marcar = boton("", "bookmark", "icono")
+        self.btn_marcar.clicked.connect(lambda: self._alternar_marca())
+        fila.addWidget(self.btn_marcar)
+        self.btn_opciones = boton("", "ellipsis", "icono", tip="Más opciones de este clip")
+        menu = QMenu(self)
+        self.btn_guardar = menu.addAction(ic("download", "texto2", 16), "Guardar como...",
+                                          self._guardar_clip)
+        self.btn_ver = menu.addAction(ic("folder-open", "texto2", 16), "Mostrar en carpeta",
+                                      lambda: self._clip_actual() and
+                                      abrir_en_explorador(self._clip_actual()))
+        self.btn_copiar = menu.addAction(
+            ic("copy", "texto2", 16), "Copiar lo que dices",
+            lambda: QApplication.clipboard().setText(self.texto_clip.toPlainText()))
+        menu.addSeparator()
+        self.btn_borrar = menu.addAction(ic("trash-2", "peligro", 16), "Eliminar clip",
+                                         self._eliminar_clip)
+        self.btn_opciones.setMenu(menu)
+        fila.addWidget(self.btn_opciones)
+        self.btn_editar = boton("Editar", "pencil", tip=ayuda.OPCIONES["editar"]["corto"])
+        self.btn_editar.clicked.connect(self._editar_clip)
+        fila.addWidget(self.btn_editar)
+        self.btn_publicar = boton("Publicar", "send", "principal",
+                                  tip=ayuda.OPCIONES["publicar"]["corto"])
+        self.btn_publicar.clicked.connect(self._publicar)
+        fila.addWidget(self.btn_publicar)
         v.addLayout(fila)
 
         marco = QFrame()
@@ -1059,7 +1152,7 @@ class Ventana(QMainWindow):
         mv = QVBoxLayout(marco)
         mv.setContentsMargins(0, 0, 0, 0)
         self.video = QVideoWidget()
-        self.video.setMinimumHeight(300)
+        self.video.setMinimumHeight(220)
         mv.addWidget(self.video)
         v.addWidget(marco, 1)
         self.player = QMediaPlayer(self)
@@ -1072,7 +1165,7 @@ class Ventana(QMainWindow):
 
         fila = QHBoxLayout()
         fila.setSpacing(10)
-        self.btn_play = boton("", "play", "icono", tip="Reproducir / pausar (espacio)")
+        self.btn_play = boton("", "play", "plano", tip="Reproducir / pausar (espacio)")
         self.btn_play.clicked.connect(self._play_pausa)
         fila.addWidget(self.btn_play)
         self.posicion = QSlider(Qt.Horizontal)
@@ -1094,38 +1187,11 @@ class Ventana(QMainWindow):
         fila.addWidget(self.volumen)
         v.addLayout(fila)
 
-        v.addWidget(subseccion("Lo que dices en el clip"))
         self.texto_clip = QPlainTextEdit(readOnly=True)
-        self.texto_clip.setPlaceholderText("Útil para el título y la descripción del Short.")
-        self.texto_clip.setMaximumHeight(96)
+        self.texto_clip.setObjectName("cita")
+        self.texto_clip.setPlaceholderText("Aquí verás lo que dices en el clip.")
+        self.texto_clip.setFixedHeight(52)
         v.addWidget(self.texto_clip)
-
-        fila = QHBoxLayout()
-        fila.setSpacing(8)
-        self.btn_editar = boton("Editar clip", "pencil", "principal",
-                                tip=ayuda.OPCIONES["editar"]["corto"])
-        self.btn_editar.clicked.connect(self._editar_clip)
-        fila.addWidget(self.btn_editar, 1)
-        self.btn_publicar = boton("Publicar", "send", "secundario",
-                                  tip=ayuda.OPCIONES["publicar"]["corto"])
-        self.btn_publicar.clicked.connect(self._publicar)
-        fila.addWidget(self.btn_publicar)
-        self.btn_marcar = boton("", "bookmark", "icono")
-        self.btn_marcar.clicked.connect(lambda: self._alternar_marca())
-        fila.addWidget(self.btn_marcar)
-        self.btn_guardar = boton("", "download", "icono", tip="Guardar como...")
-        self.btn_guardar.clicked.connect(self._guardar_clip)
-        self.btn_ver = boton("", "folder-open", "icono", tip="Mostrar en carpeta")
-        self.btn_ver.clicked.connect(lambda: self._clip_actual() and
-                                     abrir_en_explorador(self._clip_actual()))
-        self.btn_copiar = boton("", "copy", "icono", tip="Copiar texto")
-        self.btn_copiar.clicked.connect(
-            lambda: QApplication.clipboard().setText(self.texto_clip.toPlainText()))
-        self.btn_borrar = boton("", "trash-2", "peligro", tip="Eliminar este clip")
-        self.btn_borrar.clicked.connect(self._eliminar_clip)
-        for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar):
-            fila.addWidget(b)
-        v.addLayout(fila)
         self._habilitar_clip(False)
         QShortcut(QKeySequence(Qt.Key_Space), self, self._play_pausa_si_no_escribe)
         QShortcut(QKeySequence(Qt.Key_M), self, self._marcar_si_no_escribe)
@@ -1148,7 +1214,7 @@ class Ventana(QMainWindow):
 
     def _texto_palabras(self):
         n = len(palabras_ui.leer(self.ajustes)["extra"])
-        self.btn_palabras.setText(f"Palabras clave ({n} tuyas)" if n else "Palabras clave")
+        self.btn_palabras.setText(f"{n} tuyas" if n else "Elegir")
 
     def _limpiar_carga(self):
         """Borra el registro, la barra y los pasos de la ultima generacion (ya no aplican)."""
@@ -1156,8 +1222,8 @@ class Ventana(QMainWindow):
             return                       # si se esta generando, eso si importa
         self.registro.clear()
         self.barra.setValue(0)
-        self.pasos.hide()
-        self._estado("Listo para trabajar.")
+        self.btn_detalles.setChecked(False)
+        self.progreso.hide()
 
     def _marcar_si_no_escribe(self):
         if not isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QSpinBox)):
@@ -1184,7 +1250,7 @@ class Ventana(QMainWindow):
         self.n_clips.setValue(int(a.value("clips", 5)))
         self.duracion.setValue(int(a.value("duracion", 45)))
         self.modelo.setCurrentText(a.value("modelo", "small"))
-        self.idioma.setCurrentText(a.value("idioma", "es"))
+        self.idioma.setCurrentIndex(max(self.idioma.findData(a.value("idioma", "es")), 0))
         self.formato.setCurrentIndex(max(self.formato.findData(a.value("formato", "camara")), 0))
         self.chk_gpu.setChecked(a.value("usar_gpu", "true") in ("true", True))
         self.filtrar.setChecked(a.value("filtrar", "true") in ("true", True))
@@ -1200,7 +1266,7 @@ class Ventana(QMainWindow):
         a.setValue("clips", self.n_clips.value())
         a.setValue("duracion", self.duracion.value())
         a.setValue("modelo", self.modelo.currentText())
-        a.setValue("idioma", self.idioma.currentText())
+        a.setValue("idioma", self.idioma.currentData())
         a.setValue("formato", self.formato.currentData())
         a.setValue("usar_gpu", "true" if self.chk_gpu.isChecked() else "false")
         a.setValue("filtrar", "true" if self.filtrar.isChecked() else "false")
@@ -1225,6 +1291,7 @@ class Ventana(QMainWindow):
         pistas = motor.pistas_audio(ruta) if ruta.is_file() else []
         visible = len(pistas) > 1
         self.lbl_pista.setVisible(visible)
+        self.lbl_pista.raya.setVisible(visible)
         self.pista.setVisible(visible)
         if not visible:
             return
@@ -1266,7 +1333,7 @@ class Ventana(QMainWindow):
         """Las opciones tal como estan en el panel izquierdo (+ cambios en 'extra')."""
         datos = dict(
             fuente=fuente, clips=self.n_clips.value(), duracion=self.duracion.value(),
-            modelo=self.modelo.currentText(), idioma=self.idioma.currentText(),
+            modelo=self.modelo.currentText(), idioma=self.idioma.currentData(),
             formato=self.formato.currentData(), subtitulos=self.subtitulos.isChecked(),
             estilo=self._estilo_default(), carpeta_salida=self._carpeta_salida(),
             usar_gpu=self.chk_gpu.isChecked(), filtrar_ruido=self.filtrar.isChecked(),
@@ -1303,18 +1370,18 @@ class Ventana(QMainWindow):
             return
         if datos.get("version", 1) < 2 or not datos.get("fuente"):
             QMessageBox.information(self, APP_NOMBRE, "Este proyecto se creó con una versión "
-                                    "anterior. Genera uno nuevo desde el panel izquierdo.")
+                                    "anterior. Genera uno nuevo desde Crear.")
             return
         clips = datos.get("clips", [])
         marcados = [c for c in clips if c.get("marcado")]
         borrar = [c for c in clips if not c.get("marcado")]
         if reemplazar and not borrar:
-            QMessageBox.information(self, "Volver a generar", "Todos los clips están marcados, así "
-                                    "que no hay nada que reemplazar.\nUsa 'Generar más' para "
+            QMessageBox.information(self, "Cambiar por otros clips", "Todos los clips están marcados, así "
+                                    "que no hay nada que reemplazar.\nUsa 'Sacar más clips' para "
                                     "agregar clips nuevos.")
             return
         if reemplazar and QMessageBox.question(
-                self, "Volver a generar",
+                self, "Cambiar por otros clips",
                 f"Se borrarán {len(borrar)} clip{'' if len(borrar) == 1 else 's'} y se buscarán "
                 f"{self.n_clips.value()} momentos DISTINTOS."
                 + (f"\n\nSe conservan tus {len(marcados)} clip{'' if len(marcados) == 1 else 's'} "
@@ -1340,11 +1407,11 @@ class Ventana(QMainWindow):
             datos["fuente"], proyecto=carpeta, excluir=usados, carpeta_salida=carpeta.parent,
             pista_voz=datos.get("pista_voz", 0),
             modelo=datos.get("modelo", self.modelo.currentText()),
-            idioma=datos.get("idioma", self.idioma.currentText())))
+            idioma=datos.get("idioma", self.idioma.currentData())))
 
     def cancelar(self):
         if self.trabajador:
-            self.estado.setText("Cancelando... (termina el paso actual)")
+            self._estado("Cancelando... (termina el paso actual)")
             self.btn_cancelar.setEnabled(False)
             self.trabajador.cancelar()
 
@@ -1358,7 +1425,13 @@ class Ventana(QMainWindow):
         if si:
             self.barra.setValue(0)
             self.pasos.poner(0)
-            self.pasos.show()
+            self.progreso.show()
+            self._estado("Preparando...")
+        else:
+            self._ocultar_estado.start()
+        for w in (self.pasos, self.barra):
+            w.setVisible(si)
+        self.btn_detalles.setVisible(si or bool(self.registro.toPlainText()))
 
     def _progreso(self, pct: float, msg: str):
         self.barra.setValue(int(pct * 10))
@@ -1377,6 +1450,7 @@ class Ventana(QMainWindow):
     def _terminado(self, carpeta: str):
         self.pasos.poner(100)
         self._estado("¡Clips listos!", "ok")
+        self._ir_a(1)
         self._refrescar_historial(seleccionar=Path(carpeta))
         nuevo = getattr(self, "_seleccionar_despues", 0)
         if 0 <= nuevo < self.lista.count():
@@ -1417,14 +1491,14 @@ class Ventana(QMainWindow):
         self.historial.clear()
         proyectos = motor.listar_proyectos(self._carpeta_salida())
         for p in proyectos:
-            self.historial.addItem(p.name, str(p))
+            self.historial.addItem(nombre_proyecto(p), str(p))
         idx = next((i for i, p in enumerate(proyectos) if actual and p == actual), 0)
         self.historial.blockSignals(False)
         if proyectos:
             self.historial.setCurrentIndex(idx)
             self._cambiar_proyecto(idx)
         else:
-            self.historial.addItem("Aún no tienes proyectos")
+            self.historial.addItem("Sin directos todavía")
             self.proyecto_actual = None
             self.lista.clear()
             self.pila_galeria.setCurrentIndex(0)
@@ -1450,7 +1524,8 @@ class Ventana(QMainWindow):
             item = QListWidgetItem()
             item.setData(Qt.UserRole, {
                 "titulo": f"Clip {i}",
-                "sub": f"Desde {c['inicio']}  ·  {c['duracion_s']:.0f} s",
+                "frase": c.get("lo_que_dices", ""),
+                "sub": f"{c['duracion_s']:.0f} s",
                 "puntaje": c["puntaje"],
                 "pixmap": QPixmap(str(mini)) if mini.exists() else None,
                 "marcado": bool(c.get("marcado")),
@@ -1466,11 +1541,11 @@ class Ventana(QMainWindow):
     def _texto_proyecto(self):
         clips = self.datos_proyecto.get("clips", [])
         marcados = sum(1 for c in clips if c.get("marcado"))
-        self.lbl_proyecto.setText(f"{self.datos_proyecto.get('titulo', '')}  ·  "
-                                  f"{len(clips)} clip{'' if len(clips) == 1 else 's'}"
-                                  + (f" ({marcados} marcado{'' if marcados == 1 else 's'})"
-                                     if marcados else "")
-                                  + f" · {self.datos_proyecto.get('creado', '')}")
+        self.lbl_proyecto.setText(f"{len(clips)} clip{'' if len(clips) == 1 else 's'}"
+                                  + (f"  ·  {marcados} marcado{'' if marcados == 1 else 's'}"
+                                     if marcados else ""))
+        self.lbl_proyecto.setToolTip(f"{self.datos_proyecto.get('titulo', '')}\n"
+                                     f"{self.datos_proyecto.get('creado', '')}")
 
     # --- clips marcados ("los buenos") ---
     def _alternar_marca(self, fila: int | None = None):
@@ -1516,7 +1591,7 @@ class Ventana(QMainWindow):
         menu = QMenu(self)
         menu.addAction(ic("bookmark", "texto2", 16), "Quitar marca" if marcado else "Marcar como bueno",
                        lambda: self._alternar_marca(fila))
-        menu.addAction(ic("pencil", "texto2", 16), "Editar clip", self._editar_clip)
+        menu.addAction(ic("pencil", "texto2", 16), "Editar", self._editar_clip)
         menu.addAction(ic("send", "texto2", 16), "Publicar", self._publicar)
         menu.addSeparator()
         menu.addAction("Marcar todos", lambda: self._poner_marca(range(self.lista.count()), True))
@@ -1550,7 +1625,7 @@ class Ventana(QMainWindow):
 
     def _habilitar_clip(self, si: bool):
         for b in (self.btn_guardar, self.btn_ver, self.btn_copiar, self.btn_borrar, self.btn_play,
-                  self.btn_editar, self.btn_publicar, self.btn_marcar):
+                  self.btn_editar, self.btn_publicar, self.btn_marcar, self.btn_opciones):
             b.setEnabled(si)
         if not si:
             self.lbl_clip.setText("Selecciona un clip")
@@ -1697,7 +1772,7 @@ class Ventana(QMainWindow):
             self, "Guardar clip", str(Path.home() / "Downloads" / clip.name), "Video MP4 (*.mp4)")
         if destino:
             shutil.copy2(clip, destino)
-            self.estado.setText(f"Guardado: {destino}")
+            self._estado(f"Guardado: {destino}", "ok")
 
     def _exportar_todos(self):
         if not self.proyecto_actual:
@@ -1725,7 +1800,7 @@ class Ventana(QMainWindow):
         for c in marcados:
             shutil.copy2(self.proyecto_actual / c["archivo"], Path(d) / c["archivo"])
             n += 1
-        self.estado.setText(f"{n} clips exportados a {d}")
+        self._estado(f"{n} clips exportados a {d}", "ok")
         abrir_en_explorador(Path(d))
 
     def _eliminar_clip(self):
