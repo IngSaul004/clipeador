@@ -1,3 +1,14 @@
+## Clipeador v1.13.0
+
+### 🎬 Edita los subtítulos escuchando el clip
+- El editor ahora **reproduce el video** en la pestaña *Subtítulos*. Lo que escribes se ve encima al instante, sin renderizar.
+- **Selecciona una fila** para escuchar solo esa frase. **Doble clic** para editarla: se repite sola mientras escribes.
+- Botones **−0.1 s / +0.1 s** para adelantar o atrasar un subtítulo y oír cómo queda.
+- Velocidad **0.75x y 0.5x** para entender mejor lo que se dice.
+- Atajos: **Ctrl+Espacio** reproduce o pausa y **Ctrl+R** repite la frase.
+
+> Actualización **pequeña** (solo código).
+
 ## Clipeador v1.12.0
 
 ### 🎯 Subtítulos sincronizados y mejor escritos

@@ -215,7 +215,10 @@ OPCIONES = {
     "ed_subtitulos": {
         "titulo": "Subtítulos",
         "corto": "Corrige lo que dice cada subtítulo y cuándo aparece.",
-        "largo": "Cada fila es un subtítulo. <b>Doble clic</b> para editar.<br>"
+        "largo": "Cada fila es un subtítulo. <b>Selecciónala</b> para escuchar esa frase y haz "
+                 "<b>doble clic</b> para editarla: se repite mientras escribes.<br>"
+                 "• <b>−0.1 s / +0.1 s</b>: adelanta o atrasa el subtítulo y te lo reproduce.<br>"
+                 "• <b>Ctrl+Espacio</b>: reproduce o pausa. <b>Ctrl+R</b>: repite la frase.<br>"
                  "• <b>Inicio / Fin</b>: segundos desde que empieza el clip (ej. 2.5).<br>"
                  "• <b>Unir</b>: junta una frase con la siguiente.<br>"
                  "• <b>Volver a dividir</b>: rehace todos los subtítulos con N palabras cada uno "

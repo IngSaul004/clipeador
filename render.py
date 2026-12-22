@@ -600,6 +600,33 @@ def prueba_audio(video, inicio, duracion, salida: Path, pista_audio=0, musica=No
                     cwd=salida.parent)
 
 
+def args_clip_editar(video, inicio, fin, salida: Path, diseno, dims, pista_audio=0):
+    """Argumentos de ffmpeg para la copia ligera SIN subtitulos que usa el editor.
+    Mismo corte (-ss) que el clip final: los tiempos coinciden. Devuelve (args, ancho, alto)."""
+    W, H = dims
+    filtro, ancho, alto = construir_filtro(diseno, W, H)
+    k = min(640 / max(ancho, alto), 1)
+    w, h = _par(ancho * k), _par(alto * k)
+    if alto == ALTO_V and not (diseno.get("modo") == "camara" and diseno.get("camara")):
+        # difuminar a 1080x1920 es lentisimo: aqui se achica primero (se ve casi igual)
+        filtro = (f"[0:v]fps=30,scale={w}:-2,split[a][frente];"
+                  f"[a]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,"
+                  f"crop={w // 4}:{h // 4},boxblur=2:2,scale={w}:{h}[fondo];"
+                  f"[fondo][frente]overlay=(W-w)/2:(H-h)/2,setsar=1[vout]")
+    else:
+        filtro = f"{filtro},scale={w}:{h},fps=30[vout]"
+    mapa = ["-map", "[vout]"]
+    if _tiene_audio(video):
+        filtro += f";[0:a:{pista_audio}]aresample=48000:async=1:first_pts=0[aout]"
+        mapa += ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ac", "2"]
+    return (["-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+             *_entradas(video, inicio, fin - inicio, None, Path(salida).parent),
+             "-filter_complex", filtro, *mapa,
+             # muchos fotogramas clave (-g 10): saltar a una frase es inmediato
+             "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-g", "10",
+             "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(salida)], w, h)
+
+
 def miniatura(clip: Path):
     try:
         ejecutar_ffmpeg(["-ss", "1.5", "-i", clip.name, "-frames:v", "1", "-vf", "scale=270:-2",
