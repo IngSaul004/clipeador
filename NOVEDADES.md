@@ -1,3 +1,14 @@
+## Clipeador v1.12.0
+
+### 🎯 Subtítulos sincronizados y mejor escritos
+- **Ya no se desfasan** cuando al directo le faltan pedacitos de audio (pasa en algunos VOD de Kick y Twitch).
+- Nueva opción **Subtítulos precisos**: un modelo más grande vuelve a escuchar solo los clips elegidos y ajusta cada palabra a tu voz. La primera vez descarga ~1.6 GB.
+- Tus **palabras clave** ahora ayudan a la IA en todo el directo; antes solo en los primeros 30 segundos.
+- Una palabra ya no aparece antes de una pausa, y dos subtítulos ya no se enciman.
+- Los directos que ya habías procesado se transcriben de nuevo una vez para corregir sus tiempos.
+
+> Actualización **pequeña** (solo código).
+
 ## Clipeador v1.11.0
 
 ### 🗣️ Tus propias palabras clave

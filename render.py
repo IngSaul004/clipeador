@@ -177,7 +177,8 @@ NIVELAR = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
 def filtro_audio(tiene_voz: bool, pista: int, musica: dict | None, duracion: float) -> str | None:
     """Arma el filtro de audio: voz (pista del clip) + musica opcional, nivelado.
     La musica es la entrada 1 y se repite si es mas corta que el clip."""
-    voz = f"[0:a:{pista}]aresample=48000,aformat=channel_layouts=stereo"
+    # async=1: si al directo le faltan pedacitos de audio, se rellenan con silencio (no se desfasa)
+    voz = f"[0:a:{pista}]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo"
     if not musica:
         return f"{voz},{NIVELAR}[aout]" if tiene_voz else None
     vol = float(musica.get("volumen", 0.18))
@@ -320,6 +321,11 @@ def construir_filtro(diseno: dict, W: int, H: int):
 # ---------------------------------------------------------------------------
 # Subtitulos
 # ---------------------------------------------------------------------------
+# una pausa mas larga que esto empieza otro subtitulo: si no, la palabra de despues de la pausa
+# se veria antes de que la digas
+PAUSA_SUBTITULO = 0.35
+
+
 def dividir_subtitulos(transcripcion, inicio, fin, palabras_por_linea=3):
     """
     Convierte la transcripcion en frases cortas con tiempos RELATIVOS al clip.
@@ -341,7 +347,7 @@ def dividir_subtitulos(transcripcion, inicio, fin, palabras_por_linea=3):
 
     grupos, actual = [], []
     for p in palabras:
-        if actual and (len(actual) >= palabras_por_linea or p[0] - actual[-1][1] > 0.8):
+        if actual and (len(actual) >= palabras_por_linea or p[0] - actual[-1][1] > PAUSA_SUBTITULO):
             grupos.append(actual)
             actual = []
         actual.append(p)
@@ -358,8 +364,8 @@ def dividir_subtitulos(transcripcion, inicio, fin, palabras_por_linea=3):
         subs.append({"i": round(a, 2), "f": round(max(b, a + 0.3), 2),
                      "t": " ".join(w for _, _, w in g)})
     for x, y in zip(subs, subs[1:]):       # cerrar huecos pequenos: menos parpadeo
-        if 0 < y["i"] - x["f"] < 0.3:
-            x["f"] = y["i"]
+        if y["i"] - x["f"] < 0.3:          # y si se enciman, el anterior termina donde empieza el otro
+            x["f"] = max(y["i"], x["i"])
     return subs
 
 

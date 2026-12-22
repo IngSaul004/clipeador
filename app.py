@@ -871,6 +871,11 @@ class Ventana(QMainWindow):
         v.addLayout(fila)
         self._texto_palabras()
 
+        # --- segunda pasada para los subtitulos ---
+        self.subs_precisos = QCheckBox("Subtítulos precisos")
+        self.subs_precisos.setToolTip(ayuda.OPCIONES["subs_precisos"]["corto"])
+        v.addWidget(con_ayuda(self.subs_precisos, "subs_precisos"))
+
         # --- filtros ---
         v.addSpacing(6)
         v.addWidget(subseccion("Qué ignorar"))
@@ -1183,6 +1188,7 @@ class Ventana(QMainWindow):
         self.formato.setCurrentIndex(max(self.formato.findData(a.value("formato", "camara")), 0))
         self.chk_gpu.setChecked(a.value("usar_gpu", "true") in ("true", True))
         self.filtrar.setChecked(a.value("filtrar", "true") in ("true", True))
+        self.subs_precisos.setChecked(a.value("subs_precisos", "true") in ("true", True))
         self.musica.setChecked(a.value("musica", "true") in ("true", True))
         self.saltar_inicio.setValue(int(a.value("saltar_inicio", 0)))
         self.saltar_final.setValue(int(a.value("saltar_final", 0)))
@@ -1198,6 +1204,7 @@ class Ventana(QMainWindow):
         a.setValue("formato", self.formato.currentData())
         a.setValue("usar_gpu", "true" if self.chk_gpu.isChecked() else "false")
         a.setValue("filtrar", "true" if self.filtrar.isChecked() else "false")
+        a.setValue("subs_precisos", "true" if self.subs_precisos.isChecked() else "false")
         a.setValue("musica", "true" if self.musica.isChecked() else "false")
         a.setValue("saltar_inicio", self.saltar_inicio.value())
         a.setValue("saltar_final", self.saltar_final.value())
@@ -1264,6 +1271,7 @@ class Ventana(QMainWindow):
             estilo=self._estilo_default(), carpeta_salida=self._carpeta_salida(),
             usar_gpu=self.chk_gpu.isChecked(), filtrar_ruido=self.filtrar.isChecked(),
             pista_voz=self.pista.currentData() if not self.pista.isHidden() else 0,
+            subs_precisos=self.subs_precisos.isChecked(),
             ignorar_musica=self.musica.isChecked(), saltar_inicio_min=self.saltar_inicio.value(),
             saltar_final_min=self.saltar_final.value())
         pal = palabras_ui.leer(self.ajustes)

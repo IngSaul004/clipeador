@@ -77,6 +77,14 @@ OPCIONES = {
                  "librerías oficiales de NVIDIA, solo una vez.<br><br>Desmarca <b>Usar</b> si "
                  "quieres dejar la tarjeta libre (por ejemplo, mientras juegas).",
     },
+    "subs_precisos": {
+        "titulo": "Subtítulos precisos",
+        "corto": "Vuelve a escuchar solo los clips elegidos con un modelo más grande.",
+        "largo": "El modelo que elegiste arriba escucha <b>todo el directo</b> para encontrar los "
+                 "momentos. Después, un modelo más grande (large-v3-turbo) vuelve a escuchar "
+                 "<b>solo los clips</b>, escribe mejor lo que dices y ajusta cada palabra a tu "
+                 "voz.<br><br>La primera vez descarga ~1.6 GB. Tarda más si no usas GPU.",
+    },
     "filtrar": {
         "titulo": "Ignorar audio del juego y ruido",
         "corto": "Descarta frases que probablemente no dijiste tú.",

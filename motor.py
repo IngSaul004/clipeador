@@ -27,7 +27,7 @@ import render
 
 APP_NOMBRE = "Clipeador"
 APP_AUTOR = "QuttaDev"
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 
 # ---------------------------------------------------------------------------
 # CONFIGURACION: edita estas listas para adaptarlas a tu forma de hablar
@@ -135,6 +135,14 @@ ALUCINACIONES = re.compile(
     r"^(\.|\s|musica|\[musica\]|♪)+$", re.IGNORECASE)
 
 
+# Cambia este numero cuando cambie la forma de transcribir: asi no se reutilizan
+# transcripciones viejas (con tiempos malos) de directos que ya habias procesado.
+VERSION_TRANSCRIPCION = 2
+
+# Rellena con silencio los huecos del audio. Los VOD de Kick/Twitch a veces pierden pedacitos de
+# audio; sin esto el WAV queda mas corto que el video y los subtitulos se ADELANTAN cada vez mas.
+AUDIO_SINCRONIZADO = "aresample=16000:async=1:first_pts=0"
+
 RISA_CHAT = re.compile(r"(ja){2,}|(js){2,}|xd+|lol|lmao|kek|😂|🤣", re.IGNORECASE)
 
 PESO_VOZ = 1.0
@@ -213,6 +221,7 @@ class Opciones:
     idioma: str = "es"
     formato: str = "camara"      # "camara" | "completo" | "horizontal" (ver render.FORMATOS)
     subtitulos: bool = True
+    subs_precisos: bool = True   # volver a transcribir SOLO los clips elegidos con un modelo mejor
     usar_gpu: bool = True
     pista_voz: int = 0           # pista de audio para ANALIZAR (OBS: tu micro en otra pista)
     filtrar_ruido: bool = True   # descartar frases dudosas (audio del juego, musica)
@@ -242,6 +251,77 @@ def segmento_confiable(seg) -> bool:
     if ALUCINACIONES.search(sin_acentos(seg.text.strip())):
         return False
     return True
+
+
+def _solo_palabras(texto: str) -> str:
+    return " ".join(re.findall(r"\w+", sin_acentos(texto).lower()))
+
+
+def es_eco_del_prompt(texto: str, pistas: str) -> bool:
+    """En silencio, Whisper a veces "repite" la frase de ejemplo que le dimos. Eso no lo dijiste tu.
+    Solo se descarta con 5 palabras o mas: 'no mames guey' si lo puedes decir de verdad."""
+    t = _solo_palabras(texto)
+    return len(t.split()) >= 5 and f" {t} " in f" {_solo_palabras(pistas)} "
+
+
+def modelo_para_subtitulos(modelo: str) -> str:
+    """Los clips elegidos son pocos minutos: vale la pena usar un modelo grande."""
+    return modelo if modelo.startswith("large") else "large-v3-turbo"
+
+
+def tramos_de_voz(audio: "np.ndarray", sr=16000) -> list:
+    """[(inicio_s, fin_s)] donde hay voz, con pausas desde 0.15 s (Silero VAD, viene con Whisper)."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    op = VadOptions(threshold=0.4, min_silence_duration_ms=150, speech_pad_ms=40)
+    return [(t["start"] / sr, t["end"] / sr) for t in get_speech_timestamps(audio, op)]
+
+
+def alinear_a_voz(segmentos: list, voz: list, cerca=0.6) -> list:
+    """
+    Corrige los tiempos por palabra de Whisper usando los tramos donde DE VERDAD hay voz.
+    Whisper suele pegar la primera palabra al silencio anterior (sale adelantada) y alargar la
+    ultima (se queda en pantalla). Cada palabra se recorta al tramo de voz con el que mas coincide.
+    Si queda cerca de un tramo sin tocarlo, se mueve a el; si esta lejos, no se toca (el detector
+    puede no reconocer un grito). El orden de las palabras nunca cambia.
+    """
+    if not voz:
+        return segmentos
+    resultado, anterior = [], 0.0
+    for s in segmentos:
+        palabras = []
+        for a, b, texto in s.get("palabras") or []:
+            comun, va, vb = max((min(b, y) - max(a, x), x, y) for x, y in voz)
+            if comun > 0:
+                a, b = max(a, va), min(b, vb)
+            elif -comun <= cerca:
+                dur = min(b - a, 0.4, vb - va)
+                a, b = (va, va + dur) if b <= va else (vb - dur, vb)
+            a = max(a, anterior)
+            b = max(b, a + 0.08)
+            anterior = b
+            palabras.append([round(a, 2), round(b, 2), texto])
+        s = {**s, "palabras": palabras}
+        if palabras:
+            s["inicio"], s["fin"] = palabras[0][0], palabras[-1][1]
+        resultado.append(s)
+    return resultado
+
+
+def reemplazar_tramo(transcripcion: list, nuevos: list, ini: float, fin: float) -> list:
+    """Cambia lo que hay entre ini y fin por 'nuevos', sin perder las palabras de los lados.
+    Asi el editor (volver a dividir, recortar) tambien usa la version buena."""
+    resultado = list(nuevos)
+    for s in transcripcion:
+        if s["fin"] <= ini or s["inicio"] >= fin:
+            resultado.append(s)
+            continue
+        palabras = s.get("palabras") or []
+        for lado in ([p for p in palabras if (p[0] + p[1]) / 2 < ini],
+                     [p for p in palabras if (p[0] + p[1]) / 2 > fin]):
+            if lado:
+                resultado.append({"inicio": lado[0][0], "fin": lado[-1][1], "palabras": lado,
+                                  "texto": " ".join(p[2] for p in lado)})
+    return sorted(resultado, key=lambda s: s["inicio"])
 
 
 def _mmss(seg):
@@ -421,11 +501,12 @@ class Motor:
         if pistas and p >= len(pistas):
             self.avisar(16, f"El video no tiene pista {p + 1}; se usa la pista 1.")
             p = self.o.pista_voz = 0
-        wav = trabajo / f"audio_p{p}.wav"
+        wav = trabajo / f"audio_p{p}_v{VERSION_TRANSCRIPCION}.wav"
         if not wav.exists():
             self.avisar(16, f"Extrayendo audio (pista {p + 1} de {max(len(pistas), 1)})...")
-            self._ffmpeg(["-i", str(video), "-map", f"0:a:{p}", "-vn", "-ac", "1", "-ar", "16000",
-                          "-c:a", "pcm_s16le", str(wav)])
+            self._ffmpeg(["-i", str(video), "-map", f"0:a:{p}", "-vn", "-ac", "1",
+                          "-af", AUDIO_SINCRONIZADO, "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+            (trabajo / f"audio_p{p}.wav").unlink(missing_ok=True)   # el de versiones viejas
         with wave.open(str(wav), "rb") as w:
             sr = w.getframerate()
             datos = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
@@ -451,12 +532,12 @@ class Motor:
         return wav, volumen
 
     # -- PASO 3: transcribir ------------------------------------------------
-    def transcribir(self, wav: Path, duracion: int, trabajo: Path):
-        cache = trabajo / f"transcripcion_{self.o.modelo}_p{self.o.pista_voz}.json"
-        if cache.exists():
-            self.avisar(75, "Usando transcripcion guardada.")
-            return json.loads(cache.read_text(encoding="utf-8"))
+    def _ruta_transcripcion(self, trabajo: Path) -> Path:
+        return trabajo / (f"transcripcion_{self.o.modelo}_p{self.o.pista_voz}"
+                          f"_v{VERSION_TRANSCRIPCION}.json")
 
+    def _con_gpu_o_cpu(self, tarea):
+        """Ejecuta tarea(dispositivo) en la GPU si se puede; si la GPU falla, repite en CPU."""
         import gpu as gpu_nvidia
         gpu_nvidia.configurar()      # antes de importar ctranslate2: que encuentre las DLL de CUDA
         import ctranslate2
@@ -467,34 +548,64 @@ class Motor:
                             "Usa el botón '⚡ Activar GPU' para transcribir mucho más rápido. "
                             "Por ahora se usa CPU...")
             usar_gpu = False
+        if usar_gpu:
+            try:
+                return tarea("cuda")
+            except Cancelado:
+                raise
+            except Exception as e:
+                # la GPU fallo (driver viejo, DLL danada...): seguimos con CPU y mostramos el motivo
+                self.avisar(21, f"La GPU falló ({type(e).__name__}: {str(e)[:200]}). Usando CPU...")
+        return tarea("cpu")
+
+    def transcribir(self, wav: Path, duracion: int, trabajo: Path):
+        cache = self._ruta_transcripcion(trabajo)
+        if cache.exists():
+            self.avisar(75, "Usando transcripcion guardada.")
+            return json.loads(cache.read_text(encoding="utf-8"))
+
         try:
-            resultado = self._transcribir_con("cuda" if usar_gpu else "cpu", wav, duracion)
+            resultado = self._con_gpu_o_cpu(lambda d: self._transcribir_con(d, wav, duracion))
         except Cancelado:
             raise
         except Exception as e:
-            if not usar_gpu:
-                raise ErrorClipeador(f"Whisper fallo: {e}")
-            # la GPU fallo (driver viejo, DLL danada...): seguimos con CPU y mostramos el motivo
-            self.avisar(21, f"La GPU falló ({type(e).__name__}: {str(e)[:200]}). Usando CPU...")
-            resultado = self._transcribir_con("cpu", wav, duracion)
+            raise ErrorClipeador(f"Whisper fallo: {e}")
         cache.write_text(json.dumps(resultado, ensure_ascii=False, indent=1), encoding="utf-8")
         self.avisar(75, f"Transcripcion lista: {len(resultado)} frases.")
         return resultado
 
-    def _transcribir_con(self, dispositivo, wav, duracion):
-        from faster_whisper import WhisperModel
+    def _pistas_whisper(self) -> str:
+        """Tus palabras clave + una frase de ejemplo de como hablas."""
+        return " ".join(x for x in (palabras_para_whisper(self.o.palabras_extra),
+                                    PROMPT_WHISPER.get(self.o.idioma, "")) if x)
 
+    def _cargar_whisper(self, modelo: str, dispositivo: str):
+        from faster_whisper import WhisperModel
+        return WhisperModel(modelo, device=dispositivo,
+                            compute_type="float16" if dispositivo == "cuda" else "int8",
+                            download_root=str(carpeta_datos() / "modelos"))
+
+    def _frase(self, s, desfase=0.0) -> dict | None:
+        """Segmento de Whisper -> diccionario. None si parece ruido o un invento de la IA."""
+        if self.o.filtrar_ruido and not segmento_confiable(s):
+            return None
+        if es_eco_del_prompt(s.text, self._pistas_whisper()):
+            return None
+        return {"inicio": round(s.start + desfase, 2), "fin": round(s.end + desfase, 2),
+                "texto": s.text.strip(),
+                "palabras": [[round(w.start + desfase, 2), round(w.end + desfase, 2),
+                              w.word.strip()] for w in (s.words or [])]}
+
+    def _transcribir_con(self, dispositivo, wav, duracion):
         self.avisar(21, f"Cargando IA Whisper '{self.o.modelo}' ({dispositivo.upper()}). "
                         "La primera vez se descarga el modelo, puede tardar...")
-        m = WhisperModel(self.o.modelo, device=dispositivo,
-                         compute_type="float16" if dispositivo == "cuda" else "int8",
-                         download_root=str(carpeta_datos() / "modelos"))
+        m = self._cargar_whisper(self.o.modelo, dispositivo)
         segmentos, _ = m.transcribe(
             str(wav), language=self.o.idioma,
-            word_timestamps=True,                          # tiempos por palabra = subtitulos exactos
-            initial_prompt=(" ".join(x for x in (PROMPT_WHISPER.get(self.o.idioma, ""),
-                                                 palabras_para_whisper(self.o.palabras_extra)) if x)
-                            or None),
+            word_timestamps=True,
+            # hotwords y NO initial_prompt: con condition_on_previous_text=False, faster-whisper
+            # olvida initial_prompt despues de los primeros 30 s. hotwords va en TODO el directo.
+            hotwords=self._pistas_whisper() or None,
             condition_on_previous_text=False,              # evita que el ruido genere "bucles" de texto
             vad_filter=True,
             vad_parameters={"threshold": 0.55, "min_silence_duration_ms": 400, "speech_pad_ms": 250},
@@ -502,14 +613,11 @@ class Motor:
         resultado, inicio_t, descartadas = [], time.time(), 0
         for s in segmentos:
             self._revisar()
-            if self.o.filtrar_ruido and not segmento_confiable(s):
+            frase = self._frase(s)
+            if frase is None:
                 descartadas += 1
                 continue
-            resultado.append({
-                "inicio": s.start, "fin": s.end, "texto": s.text.strip(),
-                "palabras": [[round(w.start, 2), round(w.end, 2), w.word.strip()]
-                             for w in (s.words or [])],
-            })
+            resultado.append(frase)
             avance = min(s.end / duracion, 1.0)
             transcurrido = time.time() - inicio_t
             resta = transcurrido / avance - transcurrido if avance > 0.02 else 0
@@ -519,6 +627,69 @@ class Motor:
             self.avisar(75, f"Se descartaron {descartadas} frases dudosas (audio del juego, "
                             "música o ruido).")
         return resultado
+
+    # -- PASO 3b: subtitulos precisos (solo los clips elegidos) -----------------
+    def _audio_del_clip(self, video: Path, ini: float, fin: float, trabajo: Path) -> "np.ndarray":
+        """Audio del clip cortado con el MISMO -ss que usa el render: asi coincide con la imagen."""
+        wav = trabajo / "_clip.wav"
+        self._ffmpeg(["-ss", f"{ini:.2f}", "-t", f"{fin - ini:.2f}", "-i", str(video),
+                      "-map", f"0:a:{self.o.pista_voz}", "-vn", "-ac", "1",
+                      "-af", AUDIO_SINCRONIZADO, "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+        try:
+            with wave.open(str(wav), "rb") as w:
+                datos = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        finally:
+            wav.unlink(missing_ok=True)
+        return datos.astype(np.float32) / 32768
+
+    def _precisar_con(self, dispositivo, video, rangos, transcripcion, trabajo):
+        nombre = modelo_para_subtitulos(self.o.modelo)
+        self.avisar(77, f"Subtítulos precisos: cargando '{nombre}' ({dispositivo.upper()}). "
+                        "La primera vez se descarga (~1.6 GB)...")
+        m = self._cargar_whisper(nombre, dispositivo)
+        for k, (ini, fin) in enumerate(rangos, 1):
+            self._revisar()
+            self.avisar(77, f"Subtítulos precisos: clip {k} de {len(rangos)}...")
+            desde = max(ini - 1.0, 0)          # 1 s de contexto: no cortar la primera palabra
+            audio = self._audio_del_clip(video, desde, fin + 1.0, trabajo)
+            segmentos, _ = m.transcribe(
+                audio, language=self.o.idioma, word_timestamps=True,
+                hotwords=self._pistas_whisper() or None, condition_on_previous_text=False,
+                vad_filter=False,              # sin recortar silencios: el reloj es el del clip
+                hallucination_silence_threshold=2.0)
+            frases = []
+            for s in segmentos:
+                self._revisar()
+                frase = self._frase(s, desde)
+                if frase:
+                    frases.append(frase)
+            if not frases:                     # nada confiable: se queda la primera version
+                continue
+            voz = [(a + desde, b + desde) for a, b in tramos_de_voz(audio)]
+            frases = alinear_a_voz(frases, voz)
+            # solo lo que cae DENTRO del clip (el segundo extra era contexto)
+            for f in frases:
+                f["palabras"] = [p for p in f["palabras"] if ini <= (p[0] + p[1]) / 2 <= fin]
+            frases = [{**f, "inicio": f["palabras"][0][0], "fin": f["palabras"][-1][1],
+                       "texto": " ".join(p[2] for p in f["palabras"])}
+                      for f in frases if f["palabras"]]
+            transcripcion = reemplazar_tramo(transcripcion, frases, ini, fin)
+        return transcripcion
+
+    def precisar_subtitulos(self, video, rangos, transcripcion, trabajo):
+        """Segunda pasada. Si algo falla (sin internet, poca memoria), los clips salen igual."""
+        try:
+            nueva = self._con_gpu_o_cpu(
+                lambda d: self._precisar_con(d, video, rangos, transcripcion, trabajo))
+        except Cancelado:
+            raise
+        except Exception as e:
+            self.avisar(77, f"No se pudieron mejorar los subtítulos ({type(e).__name__}: "
+                            f"{str(e)[:200]}). Se usa la transcripción normal.")
+            return transcripcion
+        self._ruta_transcripcion(trabajo).write_text(
+            json.dumps(nueva, ensure_ascii=False, indent=1), encoding="utf-8")
+        return nueva
 
     # -- PASO 4: chat -------------------------------------------------------
     @staticmethod
@@ -623,8 +794,10 @@ class Motor:
         momentos = self.elegir_momentos(puntaje, self.o.duracion, self.o.clips)
         # frases dentro de zonas prohibidas (letra de canciones, intro) no van a subtitulos ni texto
         ultimo = len(prohibido) - 1
-        trans_clips = [t for t in transcripcion
-                       if not prohibido[min(int((t["inicio"] + t["fin"]) / 2), ultimo)]]
+
+        def sin_prohibidas(trans):
+            return [t for t in trans
+                    if not prohibido[min(int((t["inicio"] + t["fin"]) / 2), ultimo)]]
         if not momentos:
             if self.o.excluir:
                 raise ErrorClipeador(
@@ -663,17 +836,24 @@ class Motor:
                    if (m := re.match(r"clip_(\d+)", c["archivo"]))]
         siguiente = max(numeros, default=0) + 1
 
-        clips = []
-        for k, (ini, fin) in enumerate(momentos):
-            i = siguiente + k
-            self._revisar()
-            self.avisar(78 + 22 * k / len(momentos), f"Creando clip {k + 1} de {len(momentos)}...")
+        rangos = []
+        for ini, fin in momentos:
             ini, fin = self.ajustar_a_frases(ini, fin, transcripcion)
             # el ajuste a frases no debe "meterse" otra vez a una zona prohibida (musica, intro)
             while ini < fin - 5 and prohibido[min(int(ini), len(prohibido) - 1)]:
                 ini = float(int(ini) + 1)
             while fin > ini + 5 and prohibido[min(int(fin) - 1, len(prohibido) - 1)]:
                 fin = float(int(fin) - 1)
+            rangos.append((round(ini, 2), round(fin, 2)))   # ffmpeg corta con 2 decimales
+        if self.o.subtitulos and self.o.subs_precisos:
+            transcripcion = self.precisar_subtitulos(video, rangos, transcripcion, trabajo)
+        trans_clips = sin_prohibidas(transcripcion)
+
+        clips = []
+        for k, (ini, fin) in enumerate(rangos):
+            i = siguiente + k
+            self._revisar()
+            self.avisar(78 + 22 * k / len(momentos), f"Creando clip {k + 1} de {len(momentos)}...")
             archivo = proyecto / f"clip_{i:02}_{int(ini // 60):02}m{int(ini % 60):02}s.mp4"
             subs = (render.dividir_subtitulos(trans_clips, ini, fin, estilo["palabras"])
                     if self.o.subtitulos else [])
@@ -702,8 +882,7 @@ class Motor:
             "version": 2, "titulo": titulo, "fuente": self.o.fuente,
             "creado": previo.get("creado") or time.strftime("%Y-%m-%d %H:%M"),
             "video": str(Path(video).resolve()),
-            "transcripcion": str(next(trabajo.glob(
-                f"transcripcion_{self.o.modelo}_p{self.o.pista_voz}.json"), "")),
+            "transcripcion": str(self._ruta_transcripcion(trabajo)),
             "ancho": dims[0], "alto": dims[1],
             "diseno": diseno, "estilo": estilo, "clips": anteriores + clips,
             "pista_voz": self.o.pista_voz, "pista_clip": 0, "usados": usados,
