@@ -1,7 +1,8 @@
 """
 EDITOR DE CLIP - by QuttaDev
 
-Ventana para ajustar un clip ya creado:
+Ventana para ajustar un clip ya creado, con la forma de un editor de video:
+herramientas a la izquierda, video en grande a la derecha y linea de tiempo abajo.
     - Subtitulos: editar texto y tiempos mientras escuchas el clip (ver editor_video.py)
     - Estilo: fuente, tamano, colores, borde, sombra, mayusculas, altura
     - Camara: formato y recuadro de la webcam (dibujandolo con el mouse)
@@ -20,8 +21,8 @@ from PySide6.QtGui import (QColor, QCursor, QDesktopServices, QFont, QFontDataba
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog,
                                QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QSpinBox,
-                               QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox,
+                               QSplitter, QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolTip, QVBoxLayout, QWidget)
 
 import ayuda_ui
 import marca as MC
@@ -29,6 +30,9 @@ import motor
 import musica as M
 import render
 from editor_video import ReproductorSubtitulos
+from linea_tiempo import AreaTiempo, LineaTiempo
+
+MARGEN_COPIA = 15    # segundos de mas a cada lado del clip, para poder alargarlo con el mouse
 
 TEMA = None   # lo asigna app.iniciar_tema() (gestor de tema claro/oscuro)
 
@@ -217,53 +221,66 @@ class EditorClip(QDialog):
         self.estilo, self.diseno = dict(estilo), copy.deepcopy(diseno)
         self.resultado = None
 
+        # Los tiempos de la tabla y de la linea de tiempo son relativos a este segundo del video.
+        self.base = self.clip["inicio_s"]
+        self._historial, self._paso = [], -1          # para Deshacer / Rehacer
+        # hasta donde ya hay subtitulos: si alargas el clip, lo nuevo sale de la transcripcion
+        self._cubierto = [0.0, self.clip["fin_s"] - self.base]
+
         self.setWindowTitle(f"Editar clip {indice + 1}")
-        self.resize(1180, 760)
-        raiz = QHBoxLayout(self)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        pantalla = (parent.screen() if parent else QApplication.primaryScreen()).availableGeometry()
+        self.resize(min(1360, pantalla.width() - 40), min(900, pantalla.height() - 60))
+        raiz = QVBoxLayout(self)
 
         # --- vista previa ---
-        # Dos vistas: el reproductor (pestana Subtitulos) y la imagen fija (las demas pestanas)
+        # Dos vistas: el reproductor y la imagen fija (mientras carga, o si el reproductor falla)
         volumen = int(QSettings(motor.APP_AUTOR, motor.APP_NOMBRE).value("volumen", 60))
         self.repro = ReproductorSubtitulos(self._filas_subtitulos, _ic, volumen)
         self.repro.fila_activa.connect(self._seguir_fila)
         self.repro.fallo.connect(self._repro_fallo)
         self._repro_roto = False
         self._diseno_repro = None        # diseno con el que se creo la copia para editar
+        self._tramo_repro = (0, 0)       # trozo del video que trae la copia
         for viejo in carpeta.glob("_editar_*.mp4"):      # por si la app se cerro de golpe
             try:
                 viejo.unlink()
             except OSError:
                 pass
-        self.vistas = QStackedWidget()
-        self.vistas.setFixedWidth(360)
-        raiz.addWidget(self.vistas)
-        fija = QWidget()
-        izq = QVBoxLayout(fija)
-        izq.setContentsMargins(0, 0, 0, 0)
-        self.preview = QLabel("Vista previa")
+        self.preview = QLabel("Preparando tu clip...")
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedSize(360, 640)
+        self.preview.setMinimumSize(220, 260)
         self.preview.setStyleSheet("background:#000; border-radius:12px; color:#888;")
-        izq.addWidget(self.preview)
-        b = _boton("Actualizar vista previa", "refresh-cw")
-        b.clicked.connect(self.actualizar_preview)
-        izq.addWidget(b)
-        izq.addStretch()
-        self.vistas.addWidget(fija)
+        self.vistas = QStackedWidget()
+        self.vistas.addWidget(self.preview)
         self.vistas.addWidget(self.repro)
 
-        # --- pestanas ---
-        der = QVBoxLayout()
+        # --- linea de tiempo ---
+        self.linea = LineaTiempo(self._filas_subtitulos, lambda rol: _c(rol, "#8B5CF6"))
+        self.area = AreaTiempo(self.linea)
+
+        # --- herramientas (pestanas) ---
         self.tabs = QTabWidget()
+        self.tabs.setStyleSheet("QTabBar::tab { padding: 8px 9px; }")   # que quepan las 6
         self.tabs.addTab(self._tab_subtitulos(), _ic("captions"), "Subtítulos")
-        self.tabs.addTab(self._tab_estilo(), _ic("palette"), "Estilo")
-        self.tabs.addTab(self._tab_camara(), _ic("camera"), "Cámara")
-        self.tabs.addTab(self._tab_recorte(), _ic("scissors"), "Recorte")
-        self.tabs.addTab(self._tab_musica(), _ic("musica"), "Música")
-        self.tabs.addTab(self._tab_marca(), _ic("radio"), "Marca")
+        self.tabs.addTab(self._con_barra(self._tab_estilo()), _ic("palette"), "Estilo")
+        self.tabs.addTab(self._con_barra(self._tab_camara()), _ic("camera"), "Cámara")
+        self.tabs.addTab(self._con_barra(self._tab_recorte()), _ic("scissors"), "Recorte")
+        self.tabs.addTab(self._con_barra(self._tab_musica()), _ic("musica"), "Música")
+        self.tabs.addTab(self._con_barra(self._tab_marca()), _ic("radio"), "Marca")
         self.tabs.currentChanged.connect(self._cambio_tab)
         self.repro.rep.mediaStatusChanged.connect(self._elegir_vista)
-        der.addWidget(self.tabs, 1)
+
+        arriba = QSplitter(Qt.Horizontal)
+        arriba.setChildrenCollapsible(False)
+        arriba.addWidget(self.tabs)
+        arriba.addWidget(self.vistas)
+        arriba.setStretchFactor(0, 1)
+        arriba.setStretchFactor(1, 1)
+        arriba.setSizes([680, 640])
+        raiz.addWidget(arriba, 1)
+        raiz.addLayout(self._barra_herramientas())
+        raiz.addWidget(self.area)
 
         fila = QHBoxLayout()
         fila.addWidget(QLabel("Aplicar estilo, cámara y marca a:"))
@@ -290,16 +307,95 @@ class EditorClip(QDialog):
         b = _boton("Guardar y renderizar", "save", "principal")
         b.clicked.connect(self._guardar)
         fila.addWidget(b)
-        der.addLayout(fila)
-        raiz.addLayout(der, 1)
+        raiz.addLayout(fila)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)              # que Enter no guarde ni pulse botones por error
+
+        # --- conectar la linea de tiempo ---
+        l, rep = self.linea, self.repro
+        l.buscar.connect(rep.ir)
+        l.elegido.connect(self._elegir_desde_linea)
+        l.editar.connect(self._editar_desde_linea)
+        l.sub_moviendo.connect(self._sub_moviendo)
+        l.rango_moviendo.connect(self._rango_moviendo)
+        l.soltado.connect(self._arrastre_listo)
+        rep.avance.connect(self._cabezal)
+        rep.lista.connect(self._repro_lista)
+        rep.sonando.connect(lambda si: self.btn_play.setIcon(_ic("pause" if si else "play", "#FFFFFF")))
+        rep.ondas.connect(self._poner_ondas)
+        rep.cuadros.connect(self._poner_cuadros)
+        rep.vista.altura.connect(lambda a: self.altura.setValue(round(a * 100)))
 
         # la vista previa se actualiza sola 0.5 s despues del ultimo cambio
         self._timer = QTimer(self, singleShot=True, interval=500)
         self._timer.timeout.connect(self.actualizar_preview)
+        # la copia se rehace 0.8 s despues del ultimo cambio de camara o recorte
+        self._timer_copia = QTimer(self, singleShot=True, interval=800)
+        self._timer_copia.timeout.connect(self._preparar_repro)
+        ini, fin = self._rango_rel()
+        l.poner_limites(*self._limites(ini, fin))
+        l.poner_rango(ini, fin)
+        rep.rango = (ini, fin)
+        self._musica_en_linea()
+        self._registrar()
+        QTimer.singleShot(0, self.area.encajar)
         QTimer.singleShot(100, self.actualizar_preview)
         QTimer.singleShot(150, self._preparar_repro)
-        for tecla, fn in (("Ctrl+Space", self.repro.play_pausa), ("Ctrl+R", self._oir_fila)):
+        for tecla, fn in (("Space", rep.play_pausa), ("Ctrl+Space", rep.play_pausa),
+                          ("Ctrl+R", self._oir_fila), ("S", self._dividir),
+                          ("Delete", self._quitar_fila), ("T", self._nueva_fila),
+                          ("Ctrl+Z", self.deshacer), ("Ctrl+Y", self.rehacer),
+                          ("Ctrl+Shift+Z", self.rehacer)):
             QShortcut(QKeySequence(tecla), self, activated=fn)
+
+    @staticmethod
+    def _con_barra(contenido):
+        """Pestanas altas con barra de desplazamiento: la ventana cabe en pantallas chicas."""
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setWidget(contenido)
+        area.setMinimumWidth(contenido.minimumSizeHint().width() + 18)
+        return area
+
+    def _barra_herramientas(self):
+        """Los botones entre el video y la linea de tiempo."""
+        fila = QHBoxLayout()
+        fila.setSpacing(6)
+
+        def nuevo(texto, icono, tip, fn, nombre=None):
+            b = _boton(texto, icono, nombre)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda *_: fn())
+            fila.addWidget(b)
+            return b
+
+        self.btn_deshacer = nuevo("", "rotate-ccw", "Deshacer (Ctrl+Z)\nSubtítulos y recorte",
+                                  self.deshacer)
+        self.btn_rehacer = nuevo("", "rotate-cw", "Rehacer (Ctrl+Y)", self.rehacer)
+        fila.addSpacing(10)
+        self.btn_play = nuevo("", "play", "Reproducir o pausar (Espacio)", self.repro.play_pausa,
+                              "principal")
+        fila.addSpacing(10)
+        nuevo("Texto", "plus", "Agrega un subtítulo donde está la línea roja (T)", self._nueva_fila)
+        nuevo("Dividir", "scissors", "Parte en dos el subtítulo donde está la línea roja (S)",
+              self._dividir)
+        nuevo("Eliminar", "trash-2", "Borra el subtítulo seleccionado (Supr)", self._quitar_fila)
+        fila.addSpacing(10)
+        nuevo("Empezar aquí", "arrow-right", "El clip empieza en la línea roja",
+              lambda: self._recortar_aqui("inicio"))
+        nuevo("Terminar aquí", "arrow-left", "El clip termina en la línea roja",
+              lambda: self._recortar_aqui("fin"))
+        fila.addStretch()
+        nuevo("", "minus", "Alejar (Ctrl + rueda del mouse)",
+              lambda: self.area.poner_zoom(self.linea.pps / 1.4))
+        nuevo("", "plus", "Acercar (Ctrl + rueda del mouse)",
+              lambda: self.area.poner_zoom(self.linea.pps * 1.4))
+        nuevo("Ver todo", None, "Ajusta la línea de tiempo para ver el clip completo",
+              self.area.encajar)
+        return fila
 
     # -----------------------------------------------------------------------
     # Pestana Subtitulos
@@ -307,8 +403,8 @@ class EditorClip(QDialog):
     def _tab_subtitulos(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(self._intro("Selecciona una fila para escucharla. Doble clic para "
-                                "editarla: la frase se repite mientras escribes.", "ed_subtitulos"))
+        v.addWidget(self._intro("Clic para escuchar. Doble clic para corregir: la frase "
+                                "se repite mientras escribes.", "ed_subtitulos"))
         self.tabla = QTableWidget(0, 3)
         self.tabla.setHorizontalHeaderLabels(["Inicio", "Fin", "Texto"])
         self.tabla.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
@@ -329,16 +425,6 @@ class EditorClip(QDialog):
         v.addWidget(self.tabla, 1)
 
         fila = QHBoxLayout()
-        for texto, icono, fn in (("Agregar", "plus", self._nueva_fila),
-                                 ("Quitar", "minus", self._quitar_fila),
-                                 ("Unir con la siguiente", "merge", self._unir_filas)):
-            b = _boton(texto, icono)
-            b.clicked.connect(fn)
-            fila.addWidget(b)
-        fila.addStretch()
-        v.addLayout(fila)
-
-        fila = QHBoxLayout()
         b = _boton("Escuchar frase", "headphones")
         b.setToolTip("Vuelve a reproducir la fila seleccionada (Ctrl+R)")
         b.clicked.connect(lambda: self._oir_fila())
@@ -349,6 +435,9 @@ class EditorClip(QDialog):
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, x=paso: self._mover_fila(x))
             fila.addWidget(b)
+        b = _boton("Unir con la siguiente", "merge")
+        b.clicked.connect(self._unir_filas)
+        fila.addWidget(b)
         fila.addStretch()
         v.addLayout(fila)
 
@@ -356,7 +445,7 @@ class EditorClip(QDialog):
         fila.addWidget(QLabel("Palabras por subtítulo:"))
         self.palabras = QSpinBox(minimum=1, maximum=10, value=int(self.estilo.get("palabras", 3)))
         fila.addWidget(self.palabras)
-        self.btn_redividir = _boton("Volver a dividir desde la transcripción", "rotate-ccw")
+        self.btn_redividir = _boton("Volver a dividir", "refresh-cw")
         self.btn_redividir.clicked.connect(self._redividir)
         self.btn_redividir.setEnabled(Path(self.datos.get("transcripcion", "")).is_file())
         self.btn_redividir.setToolTip("Rehace los subtítulos de este clip con N palabras cada uno.\n"
@@ -379,14 +468,44 @@ class EditorClip(QDialog):
     def _filas_subtitulos(self):
         return [(r, *t) for r in range(self.tabla.rowCount()) if (t := self._tiempos(r))]
 
+    def _poner_tiempos(self, r, i, f):
+        self.tabla.blockSignals(True)
+        self.tabla.item(r, 0).setText(f"{i:.2f}")
+        self.tabla.item(r, 1).setText(f"{f:.2f}")
+        self.tabla.blockSignals(False)
+
+    def _editando(self):
+        return self.tabla.state() == QAbstractItemView.EditingState
+
+    # recorte en segundos relativos al inicio original del clip
+    def _rango_rel(self):
+        ini, fin = self.leer_rango()
+        return round(ini - self.base, 2), round(fin - self.base, 2)
+
+    def _limites(self, ini, fin):
+        """Hasta donde se puede ver y alargar en la linea de tiempo."""
+        return (max(min(ini, 0) - MARGEN_COPIA, -self.base),
+                min(max(fin, self.clip["fin_s"] - self.base) + MARGEN_COPIA,
+                    self.dur_video - self.base))
+
     def _preparar_repro(self):
-        """Crea la copia sin subtitulos (o la rehace si cambiaste la camara o el formato)."""
+        """Crea la copia sin subtitulos (o la rehace si cambiaste la camara o alargaste el clip)."""
         diseno = self.leer_diseno()
-        if self._repro_roto or diseno == self._diseno_repro:
+        ini, fin = self._rango_rel()
+        a, b = self._tramo_repro
+        if self._repro_roto or (diseno == self._diseno_repro and a <= ini and fin <= b):
             return
         self._diseno_repro = copy.deepcopy(diseno)
-        self.repro.preparar(self.video, self.clip["inicio_s"], self.clip["fin_s"], self.carpeta,
+        self._tramo_repro = a, b = self._limites(ini, fin)
+        self.linea.poner_limites(a, b)
+        self.preview.setText("Preparando la vista previa...")
+        self.repro.preparar(self.video, self.base, self.base + a, self.base + b, self.carpeta,
                             diseno, self.dims, self.datos.get("pista_clip", 0))
+        self._elegir_vista()
+
+    def _repro_lista(self):
+        self.repro.rango = self._rango_rel()
+        self._elegir_vista()
 
     def _repro_fallo(self, texto):
         """Sin reproductor se puede seguir editando con la imagen fija, como antes."""
@@ -396,17 +515,40 @@ class EditorClip(QDialog):
         self._timer.start()
 
     def _elegir_vista(self, *_):
-        con_video = self.tabs.currentIndex() == 0 and self.repro.listo and not self._repro_roto
+        con_video = self.repro.listo and not self._repro_roto
         self.vistas.setCurrentIndex(1 if con_video else 0)
         if con_video:
             self.repro.refrescar(self.leer_estilo())
 
+    def _poner_ondas(self, picos, desfase):
+        self.linea.ondas, self.linea.ondas_desde = picos, desfase
+        self.linea.update()
+
+    def _poner_cuadros(self, cuadros, desfase):
+        self.linea.cuadros, self.linea.cuadros_desde = cuadros, desfase
+        self.linea.update()
+
+    def _cabezal(self, t):
+        self.linea.poner_tiempo(t)
+        if self.repro.rep.playbackState() == QMediaPlayer.PlayingState:
+            self.area.seguir()
+
     def _oir_fila(self, fila=None, repetir=False):
         t = self._tiempos(self.tabla.currentRow() if fila is None else fila)
-        if t and self.tabs.currentIndex() == 0:
+        if t:
             self.repro.frase(t[0], t[1], repetir)
 
+    def _marcar_fila(self, fila):
+        """Selecciona la fila SIN reproducirla."""
+        self.tabla.blockSignals(True)
+        self.tabla.setCurrentCell(fila, 2)
+        self.tabla.blockSignals(False)
+        self.linea.fila = fila
+        self.linea.update()
+
     def _fila_elegida(self, fila, _col, anterior, _col2):
+        self.linea.fila = fila
+        self.linea.update()
         self._timer.start()
         if fila != anterior:
             self._oir_fila(fila)
@@ -418,14 +560,11 @@ class EditorClip(QDialog):
 
     def _seguir_fila(self, fila):
         """Al reproducir todo el clip, la tabla va marcando la frase que suena."""
-        if fila == self.tabla.currentRow() or self.tabla.state() == QAbstractItemView.EditingState:
-            return
-        self.tabla.blockSignals(True)            # solo marcarla: que no vuelva a reproducirla
-        self.tabla.setCurrentCell(fila, 2)
-        self.tabla.blockSignals(False)
+        if fila != self.tabla.currentRow() and not self._editando():
+            self._marcar_fila(fila)
 
     def _celda_cambio(self, item):
-        self._timer.start()
+        self._cambio()
         t = self._tiempos(item.row())
         if t and item.column() < 2 and item.row() == self.tabla.currentRow():
             self._oir_fila(item.row())           # cambiaste un tiempo: oir como queda
@@ -435,13 +574,158 @@ class EditorClip(QDialog):
         t = self._tiempos(r)
         if not t:
             return
-        paso = max(paso, -t[0])                  # no puede empezar antes del segundo 0
-        self.tabla.blockSignals(True)
-        self.tabla.item(r, 0).setText(f"{t[0] + paso:.2f}")
-        self.tabla.item(r, 1).setText(f"{t[1] + paso:.2f}")
-        self.tabla.blockSignals(False)
-        self._timer.start()
+        self._poner_tiempos(r, t[0] + paso, t[1] + paso)
+        self._cambio()
         self._oir_fila(r)
+
+    # -- lo que haces con el mouse en la linea de tiempo --
+    def _elegir_desde_linea(self, fila):
+        self.tabs.setCurrentIndex(0)
+        self._marcar_fila(fila)
+        t = self._tiempos(fila)
+        if t and not t[0] <= self.linea.t < t[1]:
+            self.repro.ir(t[0])                  # llevar el video a esa frase
+
+    def _editar_desde_linea(self, fila):
+        self.tabs.setCurrentIndex(0)
+        self._marcar_fila(fila)
+        self.tabla.setFocus()
+        self.tabla.editItem(self.tabla.item(fila, 2))
+
+    def _sub_moviendo(self, fila, i, f):
+        self._poner_tiempos(fila, i, f)
+        if self.repro.listo:
+            self.repro.refrescar(t=self.linea.t)
+
+    def _rango_moviendo(self, ini, fin):
+        for sp, val in ((self.sp_ini, ini), (self.sp_fin, fin)):
+            sp.blockSignals(True)
+            sp.setValue(self.base + val)
+            sp.blockSignals(False)
+        self._texto_duracion()
+
+    def _arrastre_listo(self):
+        self._completar_subtitulos()
+        self._cambio()
+
+    def _recortar_aqui(self, borde):
+        """Botones 'Empezar aqui' / 'Terminar aqui'."""
+        ini, fin = self._rango_rel()
+        t = round(self.linea.t, 2)
+        if borde == "inicio":
+            ini = min(t, fin - 3)
+        else:
+            fin = max(t, ini + 3)
+        self._rango_moviendo(ini, fin)
+        self._arrastre_listo()
+
+    def _completar_subtitulos(self):
+        """Si alargaste el clip, la parte nueva toma sus subtitulos de la transcripcion."""
+        ini, fin = self._rango_rel()
+        a, b = self._cubierto
+        if ini >= a and fin <= b:
+            return
+        ruta = Path(self.datos.get("transcripcion", ""))
+        if ruta.is_file():
+            trans = json.loads(ruta.read_text(encoding="utf-8"))
+            for desde, hasta in ((ini, a), (b, fin)):
+                if hasta - desde > 0.05:
+                    for s in render.dividir_subtitulos(trans, self.base + desde, self.base + hasta,
+                                                       self.palabras.value()):
+                        self._agregar_fila(s["i"] + desde, min(s["f"] + desde, hasta), s["t"])
+            self._ordenar()
+        self._cubierto = [min(ini, a), max(fin, b)]
+
+    # -- dividir, ordenar, deshacer --
+    def _dividir(self):
+        """Parte en dos el subtitulo que esta bajo la linea roja, repartiendo sus palabras."""
+        t = self.linea.t
+        actual = next((s for s in self._filas_subtitulos() if s[1] + .1 <= t <= s[2] - .1), None)
+        if not actual:
+            QToolTip.showText(QCursor.pos(), "Pon la línea roja encima de un subtítulo", self)
+            return
+        fila, i, f, texto = actual
+        palabras = texto.split()
+        if len(palabras) < 2:
+            QToolTip.showText(QCursor.pos(), "Ese subtítulo solo tiene una palabra", self)
+            return
+        n = min(max(round(len(palabras) * (t - i) / (f - i)), 1), len(palabras) - 1)
+        self._poner_tiempos(fila, i, t)
+        self.tabla.blockSignals(True)
+        self.tabla.item(fila, 2).setText(" ".join(palabras[:n]))
+        self.tabla.blockSignals(False)
+        self._agregar_fila(t, f, " ".join(palabras[n:]), fila + 1)
+        self._marcar_fila(fila + 1)
+        self._cambio()
+
+    def _estado(self):
+        filas = [tuple(self.tabla.item(r, c).text() if self.tabla.item(r, c) else ""
+                       for c in range(3)) for r in range(self.tabla.rowCount())]
+        return {"filas": filas, "rango": self.leer_rango(), "cubierto": list(self._cubierto)}
+
+    def _poner_filas(self, filas, seleccion=-1):
+        self.tabla.blockSignals(True)
+        self.tabla.setRowCount(0)
+        for r, celdas in enumerate(filas):
+            self.tabla.insertRow(r)
+            for c, texto in enumerate(celdas):
+                self.tabla.setItem(r, c, QTableWidgetItem(texto))
+        self.tabla.blockSignals(False)
+        self._marcar_fila(min(seleccion, len(filas) - 1))
+
+    def _ordenar(self):
+        """Las filas siempre en el orden en que se escuchan."""
+        filas = self._estado()["filas"]
+        r = self.tabla.currentRow()
+        elegida = filas[r] if 0 <= r < len(filas) else None
+
+        def inicio(fila):
+            try:
+                return float(fila[0].replace(",", "."))
+            except ValueError:
+                return 0.0
+        nuevas = sorted(filas, key=inicio)
+        if nuevas != filas:
+            self._poner_filas(nuevas, nuevas.index(elegida) if elegida else -1)
+
+    def _registrar(self):
+        """Guarda una foto del estado para Deshacer (solo si algo cambio)."""
+        e = self._estado()
+        if self._paso < 0 or e != self._historial[self._paso]:
+            self._historial = self._historial[: self._paso + 1][-99:] + [e]
+            self._paso = len(self._historial) - 1
+        self.btn_deshacer.setEnabled(self._paso > 0)
+        self.btn_rehacer.setEnabled(self._paso < len(self._historial) - 1)
+
+    def _ir_a_paso(self, n):
+        if self._editando() or not 0 <= n < len(self._historial):
+            return
+        self._paso, e = n, self._historial[n]
+        self.repro.detener()
+        self._cubierto = list(e["cubierto"])
+        self._poner_filas(e["filas"], self.tabla.currentRow())
+        ini, fin = e["rango"]
+        self._rango_moviendo(ini - self.base, fin - self.base)
+        self._cambio()
+
+    def deshacer(self):
+        self._ir_a_paso(self._paso - 1)
+
+    def rehacer(self):
+        self._ir_a_paso(self._paso + 1)
+
+    def _cambio(self):
+        """Despues de CUALQUIER cambio de subtitulos o recorte: guardar para Deshacer y redibujar."""
+        if not hasattr(self, "_timer_copia"):
+            return                               # la ventana todavia se esta construyendo
+        self._registrar()
+        ini, fin = self._rango_rel()
+        self.repro.rango = (ini, fin)
+        self.linea.poner_rango(ini, fin)
+        self._timer.start()
+        self._timer_copia.start()                # solo la rehace si de verdad hace falta
+        if self.repro.listo:
+            self.repro.refrescar(t=self.linea.t)
 
     @staticmethod
     def _intro(texto, clave):
@@ -466,26 +750,41 @@ class EditorClip(QDialog):
         self.tabla.blockSignals(False)
 
     def _nueva_fila(self):
-        fila = self.tabla.currentRow()
-        subs = self._leer_subtitulos(validar=False)
-        i = subs[fila]["f"] if 0 <= fila < len(subs) else 0.0
-        self._agregar_fila(i, i + 1.5, "Nuevo texto", fila + 1 if fila >= 0 else None)
-        self.tabla.setCurrentCell(fila + 1 if fila >= 0 else self.tabla.rowCount() - 1, 2)
-        self.tabla.editItem(self.tabla.currentItem())
+        """Agrega un subtitulo en la linea roja, en el espacio libre que haya."""
+        t = round(self.linea.t, 2)
+        subs = self._filas_subtitulos()
+        dentro = next((s for s in subs if s[1] <= t < s[2]), None)
+        if dentro:
+            t = dentro[2]                        # ahi ya hay texto: ponerlo justo despues
+        siguiente = min([s[1] for s in subs if s[1] >= t - .01], default=t + 1.5)
+        fin = min(t + 1.5, siguiente)
+        if fin - t < 0.2:
+            QToolTip.showText(QCursor.pos(), "Aquí no hay espacio libre: mueve la línea roja a un hueco",
+                              self)
+            return
+        fila = sum(1 for s in subs if s[1] < t)
+        self._agregar_fila(t, fin, "Nuevo texto", fila)
+        self._cambio()
+        self._editar_desde_linea(fila)
 
     def _quitar_fila(self):
-        if self.tabla.currentRow() >= 0:
-            self.tabla.removeRow(self.tabla.currentRow())
-            self._timer.start()
+        r = self.tabla.currentRow()
+        if r >= 0 and not self._editando():
+            self.tabla.blockSignals(True)
+            self.tabla.removeRow(r)
+            self.tabla.blockSignals(False)
+            self._marcar_fila(min(r, self.tabla.rowCount() - 1))
+            self._cambio()
 
     def _unir_filas(self):
         r = self.tabla.currentRow()
         if r < 0 or r + 1 >= self.tabla.rowCount():
             return
-        texto = f"{self.tabla.item(r, 2).text()} {self.tabla.item(r + 1, 2).text()}"
-        self.tabla.item(r, 1).setText(self.tabla.item(r + 1, 1).text())
-        self.tabla.item(r, 2).setText(texto)
-        self.tabla.removeRow(r + 1)
+        a, b = self._estado()["filas"][r:r + 2]
+        filas = self._estado()["filas"]
+        filas[r:r + 2] = [(a[0], b[1], f"{a[2]} {b[2]}")]
+        self._poner_filas(filas, r)
+        self._cambio()
 
     def _redividir(self):
         if QMessageBox.question(self, "Volver a dividir",
@@ -493,31 +792,27 @@ class EditorClip(QDialog):
                 != QMessageBox.Yes:
             return
         trans = json.loads(Path(self.datos["transcripcion"]).read_text(encoding="utf-8"))
-        subs = render.dividir_subtitulos(trans, self.clip["inicio_s"], self.clip["fin_s"],
+        ini, fin = self._rango_rel()
+        subs = render.dividir_subtitulos(trans, self.base + ini, self.base + fin,
                                          self.palabras.value())
-        self.tabla.setRowCount(0)
-        for s in subs:
-            self._agregar_fila(s["i"], s["f"], s["t"])
-        self._timer.start()
+        self._poner_filas([(f"{s['i'] + ini:.2f}", f"{s['f'] + ini:.2f}", s["t"]) for s in subs])
+        self._cubierto = [ini, fin]
+        self._cambio()
 
-    def _leer_subtitulos(self, validar=True):
-        subs, duracion = [], self.clip["fin_s"] - self.clip["inicio_s"]
+    def _leer_subtitulos(self):
+        """Los subtitulos del clip YA recortado: tiempos relativos al nuevo inicio."""
+        ini, fin = self._rango_rel()
+        subs = []
         for r in range(self.tabla.rowCount()):
-            try:
-                i = float(self.tabla.item(r, 0).text().replace(",", "."))
-                f = float(self.tabla.item(r, 1).text().replace(",", "."))
-            except (ValueError, AttributeError):
-                if validar:
-                    raise ValueError(f"Fila {r + 1}: el inicio y el fin deben ser números (ej. 2.5)")
-                continue
-            texto = self.tabla.item(r, 2).text().strip() if self.tabla.item(r, 2) else ""
-            if validar and f <= i:
+            t = self._tiempos(r)
+            if not t:
+                raise ValueError(f"Fila {r + 1}: el inicio y el fin deben ser números (ej. 2.5)")
+            i, f, texto = t
+            if f <= i:
                 raise ValueError(f"Fila {r + 1}: el fin ({f}) debe ser mayor que el inicio ({i}).")
-            if validar and i > duracion:
-                raise ValueError(f"Fila {r + 1}: empieza después de que termina el clip "
-                                 f"({duracion:.1f} s).")
-            if texto:
-                subs.append({"i": round(max(i, 0), 2), "f": round(min(f, duracion), 2), "t": texto})
+            i, f = max(i, ini) - ini, min(f, fin) - ini
+            if texto.strip() and f - i >= 0.05:          # lo que quedo fuera del recorte no va
+                subs.append({"i": round(i, 2), "f": round(f, 2), "t": texto.strip()})
         return sorted(subs, key=lambda s: s["i"])
 
     # -----------------------------------------------------------------------
@@ -527,7 +822,7 @@ class EditorClip(QDialog):
         w = QWidget()
         form = QFormLayout(w)
         form.setVerticalSpacing(12)
-        form.addRow(self._intro("Cómo se ven tus subtítulos. Los cambios se ven a la izquierda.",
+        form.addRow(self._intro("Cómo se ven tus subtítulos. Los cambios se ven al instante en el video.",
                                 "ed_estilo"))
         e = self.estilo
 
@@ -633,7 +928,7 @@ class EditorClip(QDialog):
         for clave, texto in render.FORMATOS.items():
             self.formato.addItem(texto, clave)
         self.formato.setCurrentIndex(max(self.formato.findData(self.diseno.get("modo")), 0))
-        self.formato.currentIndexChanged.connect(lambda *_: self._timer.start())
+        self.formato.currentIndexChanged.connect(self._diseno_cambio)
         fila.addWidget(self.formato, 1)
         v.addLayout(fila)
         v.addWidget(self._intro("Arrastra sobre la imagen para marcar tu webcam.", "ed_camara"))
@@ -652,12 +947,8 @@ class EditorClip(QDialog):
         return w
 
     def _cambio_tab(self, idx):
-        self.repro.detener()
-        if idx == 0:
+        if idx != 4:
             self.player.stop()                   # la prueba de musica
-            self._preparar_repro()
-        self._elegir_vista()
-        self._timer.start()
         if idx == 2 and self.selector.imagen.isNull():
             ruta = self.carpeta / "_fotograma.jpg"
             try:
@@ -673,7 +964,12 @@ class EditorClip(QDialog):
         if r and self.formato.currentData() != "camara":
             self.formato.setCurrentIndex(self.formato.findData("camara"))
         if not sin_preview:
+            self._diseno_cambio()
+
+    def _diseno_cambio(self, *_):
+        if hasattr(self, "_timer_copia"):
             self._timer.start()
+            self._timer_copia.start()
 
     def _detectar(self):
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
@@ -699,10 +995,9 @@ class EditorClip(QDialog):
     def _tab_recorte(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.addWidget(self._intro("Mueve el inicio y el final del clip: puedes acortarlo o "
-                                "alargarlo. Los subtítulos se ajustan solos.", "ed_recorte"))
+        v.addWidget(self._intro("Arrastra las orillas moradas de la línea de tiempo, o "
+                                "escribe aquí los segundos exactos.", "ed_recorte"))
         self.dur_video = render.duracion_video(self.video) or (self.clip["fin_s"] + 600)
-        self._borde = "inicio"
         grid = QFormLayout()
         grid.setVerticalSpacing(14)
         self.sp_ini, fila_ini = self._control_tiempo(self.clip["inicio_s"], "inicio")
@@ -719,11 +1014,11 @@ class EditorClip(QDialog):
                                    self.sp_fin.setValue(self.clip["fin_s"])))
         v.addWidget(b, 0, Qt.AlignLeft)
         v.addStretch()
-        self._rango_cambio()
+        self._texto_duracion()
         return w
 
     def _control_tiempo(self, valor, borde):
-        sp = QDoubleSpinBox(minimum=0, maximum=self.dur_video, decimals=1, singleStep=0.5,
+        sp = QDoubleSpinBox(minimum=0, maximum=self.dur_video, decimals=2, singleStep=0.5,
                             value=valor, suffix=" s")
         sp.setKeyboardTracking(False)
         lbl = QLabel(M.mmss(valor))
@@ -739,9 +1034,8 @@ class EditorClip(QDialog):
             b.clicked.connect(lambda _=False, x=paso, c=sp: c.setValue(c.value() + x))
             fila.addWidget(b)
         fila.addStretch()
-        sp.valueChanged.connect(lambda val, l=lbl, b=borde: (l.setText(M.mmss(val)),
-                                                              setattr(self, "_borde", b),
-                                                              self._rango_cambio()))
+        setattr(self, f"lbl_{borde}", lbl)
+        sp.valueChanged.connect(lambda *_: self._rango_cambio())
         return sp, fila
 
     def leer_rango(self):
@@ -750,8 +1044,18 @@ class EditorClip(QDialog):
         return round(self.sp_ini.value(), 2), round(self.sp_fin.value(), 2)
 
     def _rango_cambio(self):
+        """Escribiste el recorte a mano (o con los botones de la pestana Recorte)."""
+        self._texto_duracion()
+        if hasattr(self, "_timer_copia"):
+            ini, fin = self.leer_rango()
+            if fin - ini >= 3:                   # a medio escribir puede ser invalido
+                self._arrastre_listo()
+
+    def _texto_duracion(self):
         ini, fin = self.leer_rango()
         dur = fin - ini
+        self.lbl_inicio.setText(M.mmss(ini))
+        self.lbl_fin.setText(M.mmss(fin))
         avisos = []
         if dur < 3:
             avisos.append("Muy corto: mínimo 3 segundos.")
@@ -761,8 +1065,6 @@ class EditorClip(QDialog):
             avisos.append("Más de 60 s: funciona, pero los clips cortos (20-35 s) se ven completos "
                           "más seguido.")
         self.lbl_dur.setText(f"Duración: {dur:.1f} s" + ("\n" + " ".join(avisos) if avisos else ""))
-        if hasattr(self, "_timer"):
-            self._timer.start()
 
     # -----------------------------------------------------------------------
     # Pestana Musica
@@ -970,6 +1272,11 @@ class EditorClip(QDialog):
             self.lbl_musica.setText(f"<b>{m['titulo']}</b>{autor}<br>{licencia}{extra}")
         self.btn_quitar_musica.setEnabled(bool(m))
         self.btn_oir.setEnabled(bool(m))
+        self._musica_en_linea()
+
+    def _musica_en_linea(self):
+        self.linea.poner_musica(self.musica["titulo"] if self.musica else "")
+        self.area.setFixedHeight(self.linea.alto_total() + 18)
 
     def _buscar_musica(self):
         from musica_ui import BuscarMusica
@@ -1009,6 +1316,7 @@ class EditorClip(QDialog):
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.stop()
             return
+        self.repro.detener()
         ini, fin = self.leer_rango()
         salida = self.carpeta / "_prueba_audio.m4a"
         self.player.setSource(QUrl())
@@ -1029,20 +1337,15 @@ class EditorClip(QDialog):
     # -----------------------------------------------------------------------
     def actualizar_preview(self):
         if self.vistas.currentIndex() == 1:      # el reproductor dibuja el texto al instante
-            self.repro.refrescar(self.leer_estilo())
+            self.repro.refrescar(self.leer_estilo(), t=self.linea.t)
             return
-        subs = self._leer_subtitulos(validar=False)
-        fila = self.tabla.currentRow()
-        sub = subs[fila] if 0 <= fila < len(subs) else (subs[0] if subs else None)
-        t = self.clip["inicio_s"] + ((sub["i"] + sub["f"]) / 2 if sub else 1)
-        if self.tabs.currentIndex() == 3:          # Recorte: mostrar el borde que estas moviendo
-            ini, fin = self.leer_rango()
-            t, sub = (ini + 0.1, None) if self._borde == "inicio" else (max(fin - 0.2, ini), None)
+        sub = self._tiempos(self.tabla.currentRow())
+        t = self.base + ((sub[0] + sub[1]) / 2 if sub else max(self.linea.t, self._rango_rel()[0]))
         ruta = self.carpeta / "_preview.jpg"
         QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
         try:
             render.vista_previa(self.video, t, ruta, self.leer_diseno(),
-                                sub["t"] if sub else "", self.leer_estilo(), self.dims)
+                                sub[2] if sub else "", self.leer_estilo(), self.dims)
             pix = QPixmap(str(ruta))
             self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio,
                                               Qt.SmoothTransformation))
@@ -1052,6 +1355,9 @@ class EditorClip(QDialog):
             QApplication.restoreOverrideCursor()
 
     def _guardar(self):
+        if self._editando():
+            self.tabla.setCurrentIndex(self.tabla.currentIndex())
+            self.setFocus()                      # termina la celda que estabas escribiendo
         try:
             subs = self._leer_subtitulos()
         except ValueError as e:
@@ -1073,6 +1379,7 @@ class EditorClip(QDialog):
             QMessageBox.warning(self, "Recorte", "El clip debe durar al menos 3 segundos.")
             self.tabs.setCurrentIndex(3)
             return
+        # los subtitulos ya vienen ajustados al recorte: la app no debe moverlos otra vez
         self.resultado = {"subtitulos": subs, "estilo": self.leer_estilo(), "diseno": diseno,
                           "inicio_s": ini, "fin_s": fin, "musica": self.leer_musica(),
                           "aplicar": self.aplicar.currentData()}
@@ -1080,6 +1387,7 @@ class EditorClip(QDialog):
 
     def done(self, r):
         self._timer.stop()
+        self._timer_copia.stop()
         self.repro.cerrar()
         if hasattr(self, "player"):
             self.player.stop()

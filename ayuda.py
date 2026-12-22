@@ -215,14 +215,17 @@ OPCIONES = {
     "ed_subtitulos": {
         "titulo": "Subtítulos",
         "corto": "Corrige lo que dice cada subtítulo y cuándo aparece.",
-        "largo": "Cada fila es un subtítulo. <b>Selecciónala</b> para escuchar esa frase y haz "
-                 "<b>doble clic</b> para editarla: se repite mientras escribes.<br>"
-                 "• <b>−0.1 s / +0.1 s</b>: adelanta o atrasa el subtítulo y te lo reproduce.<br>"
-                 "• <b>Ctrl+Espacio</b>: reproduce o pausa. <b>Ctrl+R</b>: repite la frase.<br>"
-                 "• <b>Inicio / Fin</b>: segundos desde que empieza el clip (ej. 2.5).<br>"
-                 "• <b>Unir</b>: junta una frase con la siguiente.<br>"
+        "largo": "Cada fila es un subtítulo, y también es un bloque en la línea de tiempo.<br>"
+                 "• <b>Clic</b>: escuchas esa frase. <b>Doble clic</b>: la corriges y se repite "
+                 "mientras escribes.<br>"
+                 "• <b>Arrastra un bloque</b> para moverlo, o sus orillas para que dure más o "
+                 "menos.<br>"
+                 "• <b>Arrastra el texto en el video</b> para subirlo o bajarlo.<br>"
                  "• <b>Volver a dividir</b>: rehace todos los subtítulos con N palabras cada uno "
-                 "(borra tus cambios de texto).",
+                 "(borra tus cambios de texto; puedes deshacerlo).<br><br>"
+                 "<b>Teclas</b>: Espacio = reproducir · S = dividir · T = texto nuevo · "
+                 "Supr = eliminar · Ctrl+Z / Ctrl+Y = deshacer / rehacer · Ctrl+R = repetir frase · "
+                 "Ctrl + rueda = acercar.",
     },
     "ed_estilo": {
         "titulo": "Estilo",
@@ -289,7 +292,9 @@ OPCIONES = {
     "ed_recorte": {
         "titulo": "Recortar el clip",
         "corto": "Mueve dónde empieza y dónde termina el clip.",
-        "largo": "• <b>Empieza</b> / <b>Termina</b>: segundos del directo original. Puedes "
+        "largo": "• Lo más fácil: arrastra las <b>orillas moradas</b> de la línea de tiempo, o usa "
+                 "<b>Empezar aquí</b> / <b>Terminar aquí</b>.<br>"
+                 "• <b>Empieza</b> / <b>Termina</b>: segundos del directo original. Puedes "
                  "<b>acortar</b> el clip o <b>alargarlo</b> (por ejemplo, para incluir el remate "
                  "de un chiste).<br>"
                  "• Los subtítulos se recalculan solos con lo que ya transcribió la IA.<br>"

@@ -1614,14 +1614,8 @@ class Ventana(QMainWindow):
         clips = datos["clips"]
         clip = clips[fila]
         subs = r["subtitulos"]
-        # --- recorte: mover inicio/fin y ajustar los subtitulos al nuevo rango ---
+        # --- recorte (los subtitulos ya vienen ajustados al nuevo rango desde el editor) ---
         if (r["inicio_s"], r["fin_s"]) != (clip["inicio_s"], clip["fin_s"]):
-            trans = None
-            ruta_t = Path(datos.get("transcripcion", ""))
-            if ruta_t.is_file():
-                trans = json.loads(ruta_t.read_text(encoding="utf-8"))
-            subs = render.ajustar_subtitulos(subs, clip["inicio_s"], clip["fin_s"], r["inicio_s"],
-                                             r["fin_s"], trans, r["estilo"].get("palabras", 3))
             ini, fin = r["inicio_s"], r["fin_s"]
             clip.update({"inicio_s": ini, "fin_s": fin, "duracion_s": round(fin - ini, 1),
                          "inicio": f"{int(ini // 3600)}:{int(ini % 3600 // 60):02}:{int(ini % 60):02}"})

@@ -6,17 +6,23 @@ Reproduce el clip mientras editas los subtitulos.
 El clip final ya trae los subtitulos "pegados" en la imagen, asi que no sirve para corregirlos.
 Por eso se crea una copia ligera SIN subtitulos (ffmpeg, en segundo plano) y el texto se dibuja
 encima con Qt: lo que escribes en la tabla se ve al instante, sin renderizar nada.
+
+Los tiempos son RELATIVOS al inicio original del clip (como en la tabla). La copia trae unos
+segundos de mas a cada lado para poder alargar el clip: "desfase" es donde empieza la copia.
 """
 
+import copy
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QtAudio
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene,
-                               QGraphicsView, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem,
+                               QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
+                               QLabel, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+
+import numpy as np
 
 import render
 
@@ -35,6 +41,14 @@ class TextoSubtitulo(QGraphicsItem):
 
     def boundingRect(self):
         return QRectF(0, 0, self._ancho, self._alto)
+
+    def zona(self) -> QRectF:
+        """Donde se puede agarrar el texto con el mouse (vacio si no hay texto)."""
+        r = self._camino.boundingRect()
+        return r.adjusted(-8, -8, 8, 8) if not r.isEmpty() else QRectF()
+
+    def base(self) -> float:
+        return self._alto * self._estilo["altura"]
 
     def poner(self, texto, estilo=None):
         if estilo is not None:
@@ -95,6 +109,61 @@ class TextoSubtitulo(QGraphicsItem):
         p.fillPath(self._camino, QBrush(QColor(e["color"])))
 
 
+class VistaVideo(QGraphicsView):
+    """El video, siempre completo dentro del espacio disponible. Arrastra el subtitulo para
+    subirlo o bajarlo; un clic en cualquier otro lado reproduce o pausa."""
+    clic = Signal()
+    altura = Signal(float)         # nueva posicion vertical del texto (0 a 1)
+    altura_lista = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.texto = None
+        self._arrastre = None
+        self.setFrameShape(QFrame.NoFrame)
+        self.setMinimumSize(220, 260)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setStyleSheet("background:#000; border-radius:12px;")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setRenderHint(QPainter.SmoothPixmapTransform)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
+
+    def encajar(self):
+        if self.scene() and not self.sceneRect().isEmpty():
+            self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.encajar()
+
+    def _sobre_texto(self, pos):
+        return bool(self.texto) and self.texto.zona().contains(self.mapToScene(pos))
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
+        pos = e.position().toPoint()
+        if self._sobre_texto(pos):
+            self._arrastre = self.mapToScene(pos).y() - self.texto.base()
+        else:
+            self.clic.emit()
+
+    def mouseMoveEvent(self, e):
+        pos = e.position().toPoint()
+        if self._arrastre is None:
+            self.setCursor(Qt.SizeVerCursor if self._sobre_texto(pos) else Qt.ArrowCursor)
+            return
+        y = self.mapToScene(pos).y() - self._arrastre
+        self.altura.emit(min(max(y / self.sceneRect().height(), 0.10), 0.97))
+
+    def mouseReleaseEvent(self, _):
+        if self._arrastre is not None:
+            self._arrastre = None
+            self.altura_lista.emit()
+
+
 class ReproductorSubtitulos(QWidget):
     """
     leer_subs() -> [(fila, inicio, fin, texto)] : siempre se lee de la tabla, asi nunca hay
@@ -102,6 +171,11 @@ class ReproductorSubtitulos(QWidget):
     """
     fila_activa = Signal(int)      # la frase que se esta oyendo (reproduccion normal)
     fallo = Signal(str)
+    avance = Signal(float)         # el cabezal se movio (segundos relativos al clip)
+    sonando = Signal(bool)
+    lista = Signal()               # la copia ya se puede reproducir
+    ondas = Signal(object, float)          # picos de volumen (100 por segundo), desfase
+    cuadros = Signal(object, float)        # miniaturas (1 por segundo), desfase
 
     def __init__(self, leer_subs, icono, volumen=60, parent=None):
         super().__init__(parent)
@@ -113,19 +187,24 @@ class ReproductorSubtitulos(QWidget):
         self._proceso = None
         self._numero = 0
         self._archivos = []
+        self._extras = []            # procesos que sacan la onda y las miniaturas
+        self.desfase = 0.0
+        self.cubre = (0.0, 0.0)      # tramo que trae la copia
+        self.rango = (0.0, 0.0)      # tramo que quedara en el clip (recorte)
+        self._t_pendiente = None     # a donde ir cuando cargue la copia
+        self._estilo = {}
 
-        self.vista = QGraphicsView()
-        self.vista.setFrameShape(QFrame.NoFrame)
-        self.vista.setFixedSize(324, 576)
-        self.vista.setStyleSheet("background:#000; border-radius:12px;")
-        self.vista.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.vista.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.vista.setFocusPolicy(Qt.NoFocus)
+        self.vista = VistaVideo()
+        self.vista.clic.connect(self.play_pausa)
         self.escena = QGraphicsScene(self)
         self.vista.setScene(self.escena)
         self.item_video = QGraphicsVideoItem()
         self.escena.addItem(self.item_video)
         self.texto = None
+        self.marca = QGraphicsPixmapItem()
+        self.marca.setTransformationMode(Qt.SmoothTransformation)
+        self.marca.setZValue(2)
+        self.escena.addItem(self.marca)
 
         self.rep = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
@@ -133,23 +212,16 @@ class ReproductorSubtitulos(QWidget):
         self.rep.setVideoOutput(self.item_video)
         self.rep.mediaStatusChanged.connect(self._estado_medio)
         self.rep.playbackStateChanged.connect(self._estado)
-        self.rep.durationChanged.connect(lambda d: self.barra.setRange(0, d))
         self.rep.errorOccurred.connect(lambda _e, txt: self._fallar(txt))
 
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(6)
-        v.addWidget(self.vista, 0, Qt.AlignHCenter)
-        self.barra = QSlider(Qt.Horizontal)
-        self.barra.sliderMoved.connect(self._mover)
-        v.addWidget(self.barra)
+        v.addWidget(self.vista, 1)
 
         fila = QHBoxLayout()
-        self.btn_play = self._boton("play", "Reproducir o pausar todo el clip (Ctrl+Espacio)")
-        self.btn_play.clicked.connect(self.play_pausa)
-        fila.addWidget(self.btn_play)
-        self.lbl = QLabel("0.0 s")
-        self.lbl.setMinimumWidth(48)
+        self.lbl = QLabel("0.0 / 0.0 s")
+        self.lbl.setMinimumWidth(84)
         fila.addWidget(self.lbl)
         self.velocidad = QComboBox()
         for x in (1.0, 0.75, 0.5):
@@ -158,6 +230,10 @@ class ReproductorSubtitulos(QWidget):
         self.velocidad.currentIndexChanged.connect(
             lambda *_: self.rep.setPlaybackRate(self.velocidad.currentData()))
         fila.addWidget(self.velocidad)
+        self.chk_repetir = QCheckBox("Repetir al editar")
+        self.chk_repetir.setToolTip("La frase que estás editando se repite sola mientras escribes")
+        self.chk_repetir.setChecked(True)
+        fila.addWidget(self.chk_repetir)
         fila.addStretch()
         ico = QLabel()
         ico.setPixmap(icono("volume-2").pixmap(16, 16))
@@ -167,12 +243,8 @@ class ReproductorSubtitulos(QWidget):
         self.volumen.valueChanged.connect(self._aplicar_volumen)
         fila.addWidget(self.volumen)
         v.addLayout(fila)
-        self.chk_repetir = QCheckBox("Repetir la frase mientras la edito")
-        self.chk_repetir.setChecked(True)
-        v.addWidget(self.chk_repetir)
-        v.addStretch()
         # sin foco: usar los controles no cierra la celda que estas editando
-        for w in (self.barra, self.velocidad, self.volumen, self.chk_repetir):
+        for w in (self.velocidad, self.volumen, self.chk_repetir):
             w.setFocusPolicy(Qt.NoFocus)
         self._aplicar_volumen()
 
@@ -181,38 +253,35 @@ class ReproductorSubtitulos(QWidget):
         self._otra_vez = QTimer(self, singleShot=True, interval=PAUSA_REPETIR)
         self._otra_vez.timeout.connect(self._reiniciar_tramo)
 
-    def _boton(self, icono, tip):
-        b = QPushButton()
-        b.setIcon(self._icono(icono))
-        b.setToolTip(tip)
-        b.setFocusPolicy(Qt.NoFocus)
-        b.setCursor(Qt.PointingHandCursor)
-        return b
-
     def _aplicar_volumen(self, *_):
         self.audio.setVolume(QtAudio.convertVolume(
             self.volumen.value() / 100, QtAudio.LogarithmicVolumeScale, QtAudio.LinearVolumeScale))
 
     # -- preparar la copia sin subtitulos -------------------------------------
-    def preparar(self, video, ini, fin, carpeta: Path, diseno, dims, pista=0):
-        """Crea la copia ligera con ffmpeg SIN congelar la ventana (QProcess es asincrono)."""
+    def preparar(self, video, base, desde, hasta, carpeta: Path, diseno, dims, pista=0):
+        """Crea la copia ligera con ffmpeg SIN congelar la ventana (QProcess es asincrono).
+        base: segundo del video donde empieza el clip original. desde/hasta: que trozo copiar."""
+        self._t_pendiente = self.tiempo() if self.listo else (self._t_pendiente or 0.0)
         self.cancelar_proceso()
         self.detener()
         self.listo = self._cargando = False
         self.rep.setSource(QUrl())
         self._borrar_archivos()
         self._numero += 1
+        self._nuevo_desfase = desde - base
+        self._nuevo_cubre = (desde - base, hasta - base)
         destino = Path(carpeta) / f"_editar_{self._numero}.mp4"
         self._archivos.append(destino)
-        args, ancho, alto = render.args_clip_editar(video, ini, fin, destino, diseno, dims, pista)
-        k = min(self.vista.width() / ancho, self.vista.height() / alto)
-        w, h = ancho * k, alto * k
+        args, w, h = render.args_clip_editar(video, desde, hasta, destino, diseno, dims, pista)
+        self._diseno, self._dims, self._tam = copy.deepcopy(diseno), dims, (w, h)
         self.item_video.setSize(QRectF(0, 0, w, h).size())
         self.escena.setSceneRect(0, 0, w, h)
         if self.texto:
             self.escena.removeItem(self.texto)
-        self.texto = TextoSubtitulo(w, h)
+        self.texto = self.vista.texto = TextoSubtitulo(w, h)
+        self.texto.setZValue(1)
         self.escena.addItem(self.texto)
+        self.vista.encajar()
         p = self._proceso = QProcess(self)
         p.finished.connect(lambda codigo, _e, p=p, d=destino: self._preparado(p, codigo, d))
         p.errorOccurred.connect(lambda _e, p=p: self._preparado(p, 1, destino)
@@ -226,8 +295,48 @@ class ReproductorSubtitulos(QWidget):
         if codigo != 0 or not destino.exists():
             self._fallar(bytes(proceso.readAllStandardError()).decode("utf-8", "replace")[-400:])
             return
+        self.desfase, self.cubre = self._nuevo_desfase, self._nuevo_cubre
         self._cargando = True
         self.rep.setSource(QUrl.fromLocalFile(str(destino)))
+        self._sacar_pistas(destino)
+
+    def _sacar_pistas(self, archivo):
+        """La onda de audio y las miniaturas para la linea de tiempo (en segundo plano)."""
+        w, h = self._tam
+        mini_h = 48
+        mini_w = max(int(round(mini_h * w / h / 2)) * 2, 2)
+        desfase = self.desfase
+
+        def onda(datos):
+            x = np.abs(np.frombuffer(datos[: len(datos) // 2 * 2], np.int16).astype(np.float32))
+            x = x[: len(x) // 80 * 80].reshape(-1, 80).max(axis=1)      # 100 picos por segundo
+            if len(x):
+                x = np.clip(x / max(np.percentile(x, 99.5), 1500), 0, 1)
+            self.ondas.emit(x, desfase)
+
+        def minis(datos):
+            n = mini_w * mini_h * 3
+            self.cuadros.emit([QImage(datos[k:k + n], mini_w, mini_h, mini_w * 3,
+                                      QImage.Format_RGB888).copy()
+                               for k in range(0, len(datos) - n + 1, n)], desfase)
+
+        base = ["-nostdin", "-loglevel", "error", "-i", str(archivo)]
+        self._extra([*base, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], onda)
+        self._extra([*base, "-an", "-vf", f"fps=1,scale={mini_w}:{mini_h}", "-pix_fmt", "rgb24",
+                     "-f", "rawvideo", "-"], minis)
+
+    def _extra(self, args, al_terminar):
+        p = QProcess(self)
+        self._extras.append(p)
+
+        def fin(codigo, _estado):
+            if p in self._extras:             # si no esta, ya se cancelo
+                self._extras.remove(p)
+                if codigo == 0:
+                    al_terminar(bytes(p.readAllStandardOutput()))
+            p.deleteLater()
+        p.finished.connect(fin)
+        p.start(render.ffmpeg_exe(), args)
 
     def _fallar(self, texto):
         self.listo = False
@@ -237,35 +346,55 @@ class ReproductorSubtitulos(QWidget):
     def _estado_medio(self, estado):
         if estado == QMediaPlayer.LoadedMedia and self._cargando:
             self.listo, self._cargando = True, False
-            self.rep.pause()             # muestra el primer fotograma
-            self.refrescar()
+            self.rep.pause()             # muestra un fotograma aunque no este reproduciendo
+            self.rep.setPlaybackRate(self.velocidad.currentData())
+            self.lista.emit()
+            self.ir(self._t_pendiente or 0.0)
+            self._t_pendiente = None
         elif estado == QMediaPlayer.EndOfMedia and self._tramo:
-            self._fin_tramo()            # la frase llega hasta el final del clip
+            self._fin_tramo()            # la frase llega hasta el final de la copia
 
     # -- reproducir -----------------------------------------------------------
+    def tiempo(self) -> float:
+        return self.rep.position() / 1000 + self.desfase
+
+    def _poner(self, t):
+        t = min(max(t, self.cubre[0]), self.cubre[1] - 0.05)
+        self.rep.setPosition(max(int(round((t - self.desfase) * 1000)), 0))
+        return t
+
+    def ir(self, t):
+        """Mover el cabezal (sin cambiar si esta sonando o no)."""
+        if not self.listo:
+            self._t_pendiente = t
+            self.avance.emit(t)
+            return
+        self._tramo, self._repetir = None, False
+        self._otra_vez.stop()
+        t = self._poner(t)
+        self.refrescar(t=t)              # el reproductor tarda un poco en moverse: no esperarlo
+
     def play_pausa(self):
         if not self.listo:
             return
-        if self.rep.playbackState() == QMediaPlayer.PlayingState:
+        if self.rep.playbackState() == QMediaPlayer.PlayingState or self._otra_vez.isActive():
             self.rep.pause()
             self._otra_vez.stop()
             self._repetir = False
         else:
             self._tramo, self._repetir = None, False
+            t = self.tiempo()
+            if t >= self.rango[1] - 0.08 or t < self.rango[0]:
+                self._poner(self.rango[0])       # al final (o fuera del clip): desde el inicio
             self.rep.play()
 
     def frase(self, ini, fin, repetir=False):
         """Reproduce solo esa frase; con repetir=True la vuelve a poner hasta que se detenga."""
         if not self.listo:
             return
-        self._tramo = (max(ini - MARGEN, 0), fin + MARGEN)
+        self._tramo = (max(ini - MARGEN, self.cubre[0]), fin + MARGEN)
         self._repetir = repetir and self.chk_repetir.isChecked()
         self._reiniciar_tramo()
-
-    def cambiar_tramo(self, ini, fin):
-        """Cambiaron los tiempos de la frase que suena: usar los nuevos."""
-        if self._tramo:
-            self._tramo = (max(ini - MARGEN, 0), fin + MARGEN)
 
     def dejar_de_repetir(self):
         """Termina de sonar la frase actual y ya no se repite."""
@@ -280,7 +409,7 @@ class ReproductorSubtitulos(QWidget):
     def _reiniciar_tramo(self):
         self._otra_vez.stop()
         if self._tramo and self.listo:
-            self.rep.setPosition(int(self._tramo[0] * 1000))
+            self._poner(self._tramo[0])
             self.rep.play()
 
     def _fin_tramo(self):
@@ -290,44 +419,64 @@ class ReproductorSubtitulos(QWidget):
         else:
             self._tramo = None
 
-    def _mover(self, ms):
-        self._tramo, self._repetir = None, False
-        self._otra_vez.stop()
-        self.rep.setPosition(ms)
-        QTimer.singleShot(60, self.refrescar)
-
     def _estado(self, estado):
         sonando = estado == QMediaPlayer.PlayingState
-        self.btn_play.setIcon(self._icono("pause" if sonando else "play"))
         if sonando:
             self._reloj.start()
         else:
             self._reloj.stop()
+        self.sonando.emit(sonando)
 
     def _tic(self):
-        self.refrescar()
-        if self._tramo and self.rep.position() / 1000 >= self._tramo[1]:
-            self._fin_tramo()
+        t = self.tiempo()
+        self.refrescar(t=t)
+        if self._tramo:
+            if t >= self._tramo[1]:
+                self._fin_tramo()
+        elif t >= self.rango[1]:
+            self.rep.pause()                 # termino el clip (lo demas esta recortado)
 
-    def refrescar(self, estilo=None):
+    def refrescar(self, estilo=None, t=None):
         """Pone en pantalla el subtitulo que toca en este instante."""
         if not self.texto:
             return
-        t = self.rep.position() / 1000
-        if not self.barra.isSliderDown():
-            self.barra.setValue(self.rep.position())
-        self.lbl.setText(f"{t:.1f} s")
+        t = self.tiempo() if t is None else t
+        self.lbl.setText(f"{max(t - self.rango[0], 0):.1f} / {self.rango[1] - self.rango[0]:.1f} s")
         activo = next((s for s in self._leer() if s[1] <= t < s[2]), None)
         self.texto.poner(activo[3] if activo else "", estilo)
+        if estilo is not None:
+            self._poner_marca(estilo)
+        self.avance.emit(t)
         if activo and not self._tramo and self.rep.playbackState() == QMediaPlayer.PlayingState:
             self.fila_activa.emit(activo[0])
 
+    def _poner_marca(self, estilo):
+        """El logo y nombre del canal, en el mismo lugar que en el clip final."""
+        ruta = render.marca_activa(estilo)
+        self.marca.setVisible(bool(ruta))
+        if not ruta:
+            return
+        w, h = self._tam
+        _, ancho, alto = render.construir_filtro(self._diseno, *self._dims)
+        pix = QPixmap(str(ruta))
+        k = w / ancho * (min(ancho, alto) / render.ANCHO_V)
+        self.marca.setPixmap(pix)
+        self.marca.setScale(k)
+        y = render._y_marca(self._diseno, *self._dims, alto, estilo.get("marca_pos", "arriba"))
+        if y.endswith("-h/2"):
+            y_px = float(y[:-4]) * h / alto - pix.height() * k / 2
+        else:
+            y_px = float(y) * h / alto
+        self.marca.setPos((w - pix.width() * k) / 2, y_px)
+
     # -- limpieza -------------------------------------------------------------
     def cancelar_proceso(self):
-        p, self._proceso = self._proceso, None
-        if p and p.state() != QProcess.NotRunning:
-            p.kill()
-            p.waitForFinished(2000)
+        procesos = [self._proceso, *self._extras]
+        self._proceso, self._extras = None, []
+        for p in procesos:
+            if p and p.state() != QProcess.NotRunning:
+                p.kill()
+                p.waitForFinished(2000)
 
     def _borrar_archivos(self):
         quedan = []
